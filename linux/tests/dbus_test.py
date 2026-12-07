@@ -496,17 +496,6 @@ def t12(r, bus, fx, log):
     c.destroy()
 
 
-def t13(r, bus, fx, log):
-    print("13. 聊天／書面不看程式名稱（Linux 的 Wayland 前端給不出名稱），預設書面")
-    for program in ["discord", "kate"]:
-        c = fresh(bus, program=program)
-        c.type("su3")
-        c.key(KEY_ESCAPE)
-        found = re.findall(rf"program={program} profile=(\d)", open(log, errors="replace").read())
-        r.check(f"{program} → profile 1（書面）", found[-1:] == ["1"], str(found))
-        c.destroy()
-
-
 def t14(r, bus, log):
     """卸載：載入途中、背景工作在跑時各結束 fcitx5 兩次。用 ASan／TSan 編的外掛跑時，報告由 run.sh 檢查。"""
     global CONTROLLER
@@ -574,9 +563,9 @@ def settings_tool(r):
     print("   設定程式")
     code, out, err = run_settings("--check")
     r.check("分頁表涵蓋外掛的每個選項", code == 0, out or err)
-    code, out, err = run_settings("--set", "ProfileMode=Chat")
-    r.check("命令列寫選項", code == 0 and "ProfileMode=Chat" in out, err[-200:])
-    run_settings("--set", "ProfileMode=Formal")
+    code, out, err = run_settings("--set", "RerankLevel=Aggressive")
+    r.check("命令列寫選項", code == 0 and "RerankLevel=Aggressive" in out, err[-200:])
+    run_settings("--set", "RerankLevel=Standard")
     code, out, err = run_settings("--set", "Tone3=False")
     r.check("命令列寫開關", code == 0 and "Tone3=False" in out, err[-200:])
     run_settings("--set", "Tone3=True")
@@ -609,9 +598,8 @@ def t16(r, bus, log):
         conf = get_conf(fx)
         r.check("沒有按鍵習慣與標點選項", not {"KeyScheme", "PunctLayout", "HalfPunct"} & set(conf), str(sorted(conf)))
         r.equal("預設：醫學詞包關", str(conf.get("PackMedical")), "False")
-        r.equal("預設：書面", str(conf.get("ProfileMode")), "Formal")
         r.equal("預設：橫排", str(conf.get("CandidateVertical")), "False")
-        r.check("沒有聊天程式清單", "ChatPrograms" not in conf, str(sorted(conf)))
+        r.check("沒有聊天／書面選項", not {"ProfileMode", "ChatPrograms"} & set(conf), str(sorted(conf)))
         desc = fx.controller.GetConfig(CONF_URI)[1]
         labels = {str(o[0]): str(o[2]) for d in desc for o in d[1]}
         r.equal("選項標籤", labels.get("Rerank"), "語意校正")
@@ -659,14 +647,6 @@ def t16(r, bus, log):
         ms = re.findall(r"engine rebuilt in (\d+) ms", open(log, errors="replace").read())
         print(f"     重建花了 {ms[-1]} ms")
 
-        set_conf(fx, ProfileMode="Chat")
-        d = fresh(bus, program="kate")
-        d.type("su3")
-        d.key(KEY_ESCAPE)
-        found = re.findall(r"program=kate profile=(\d)", open(log, errors="replace").read())
-        r.equal("選聊天：任何程式都是聊天", found[-1:], ["0"])
-        d.destroy()
-        set_conf(fx, ProfileMode="Formal")
         c.destroy()
         settings_tool(r)
     finally:
@@ -690,7 +670,7 @@ def t16(r, bus, log):
         r.equal("結束碼", fx.stop(), 0)
 
 
-TESTS = {"1": t1, "2": t2, "3": t3, "4": t4, "5": t5, "6": t6, "7": t7, "8": t8, "9": t9, "10": t10, "11": t11, "12": t12, "13": t13, "15": t15}
+TESTS = {"1": t1, "2": t2, "3": t3, "4": t4, "5": t5, "6": t6, "7": t7, "8": t8, "9": t9, "10": t10, "11": t11, "12": t12, "15": t15}
 
 
 STANDALONE = {"14": t14, "16": t16}  # 自己起停 fcitx5 的測試

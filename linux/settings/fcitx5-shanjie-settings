@@ -26,7 +26,6 @@ WINDOW_TITLE = "善解注音設定（非官方 Linux 移植）"
 PAGES = [
     ("general", "一般", [
         ("鍵盤", ["Layout"]),
-        ("聊天／書面", ["ProfileMode"]),
     ]),
     ("input", "選字", [
         ("選字", ["Prediction", "Abbreviation", "English", "EnglishReversalGuard", "EnglishKeyOrder",
@@ -58,8 +57,6 @@ HELP = {
     "PackMedical": "收錄醫學名詞與藥品名稱。",
     "FuzzyAdjacent": "打出詞庫沒有的讀音時，改用鍵盤上左右相鄰的鍵來猜；只適用標準鍵盤排列。開著時 go、cp、cup 這類字會被收成中文，不會變英文；要英文就按住 Shift 打，或把這個關掉。",
     "FuzzyOneSymbol": "打出詞庫沒有的讀音時，把聲母、介音或韻母換一個符號來猜（標準與倚天排列皆適用）。",
-    "ProfileMode": "聊天偏好口語的說法，書面偏好正式文章的用詞；兩者用不同的語料打分。"
-                   "上游會依程式自動切換，Linux 上 Fcitx5 拿不到程式名稱，所以在這裡選一種。",
 }
 
 # 改了要在背景重建詞庫的選項（外掛的 Settings::sameEngine）。

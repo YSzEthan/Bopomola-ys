@@ -257,11 +257,6 @@ private:
 enum class LayoutOpt { Standard, ETen };
 FCITX_CONFIG_ENUM_NAME(LayoutOpt, "Standard", "ETen");
 SJ_LABELS(LayoutOpt, "標準", "倚天");
-// 上游依程式自動挑聊天或書面；Linux 的 Wayland 前端不給程式名稱（ic->program() 是空的，2026-12-07 在 KDE 上實測），
-// 自動挑不出來，所以只讓使用者選一種（docs/linux-port-plan.md §1.7）。
-enum class ProfileOpt { Formal, Chat };
-FCITX_CONFIG_ENUM_NAME(ProfileOpt, "Formal", "Chat");
-SJ_LABELS(ProfileOpt, "書面", "聊天");
 enum class RerankOpt { Conservative, Standard, Aggressive };
 FCITX_CONFIG_ENUM_NAME(RerankOpt, "Conservative", "Standard", "Aggressive");
 SJ_LABELS(RerankOpt, "保守", "標準", "積極");
@@ -269,7 +264,6 @@ SJ_LABELS(RerankOpt, "保守", "標準", "積極");
 FCITX_CONFIGURATION(
     ShanjieConfig,
     fcitx::OptionWithAnnotation<LayoutOpt, LayoutOptLabels> layout{this, "Layout", "鍵盤排列", LayoutOpt::Standard};
-    fcitx::OptionWithAnnotation<ProfileOpt, ProfileOptLabels> profileMode{this, "ProfileMode", "聊天／書面", ProfileOpt::Formal};
     fcitx::Option<bool> prediction{this, "Prediction", "即時預測", true};
     fcitx::Option<bool> abbreviation{this, "Abbreviation", "可省略韻母", false};
     fcitx::Option<bool> english{this, "English", "中英混打", true};
@@ -297,7 +291,7 @@ FCITX_CONFIGURATION(
 
 // 送進核心的值。layout 與 packs 只能在建引擎時給，改了要重建（shanjie.h new_packs、new_shared）。
 struct Settings {
-    uint32_t keyScheme, layout, punctLayout, halfPunct, profileMode, prediction, abbreviation, english, keyOrder,
+    uint32_t keyScheme, layout, punctLayout, halfPunct, profile, prediction, abbreviation, english, keyOrder,
         reversalGuard, overwrite, demote, rerank, rerankLevel, packs, fuzzy, tone3, vertical;
 
     bool sameEngine(const Settings &o) const { return layout == o.layout && packs == o.packs; }
@@ -309,8 +303,10 @@ Settings fromConfig(const ShanjieConfig &c) {
     s.keyScheme = 1;
     s.punctLayout = 0;
     s.halfPunct = 0;
+    // 聊天／書面固定書面（1）：上游依前景程式自動挑，Linux 上 Fcitx5 拿不到程式名稱（Wayland 前端沒有，ibus 前端只有
+    // DBus 連線編號，2026-12-07 在 KDE 上實測），跟上游「取不到程式就是書面」一樣（docs/linux-port-plan.md §1.7）。
+    s.profile = 1;
     s.layout = static_cast<uint32_t>(*c.layout);
-    s.profileMode = static_cast<uint32_t>(*c.profileMode);
     s.prediction = *c.prediction;
     s.abbreviation = *c.abbreviation;
     s.english = *c.english;
@@ -338,6 +334,7 @@ struct Setter {
 };
 constexpr Setter kSetters[] = {
     {"set_demote", &Settings::demote, shanjie_engine_set_demote},
+    {"set_profile", &Settings::profile, shanjie_engine_set_profile},
     {"set_key_scheme", &Settings::keyScheme, shanjie_engine_set_key_scheme},
     {"set_rerank", &Settings::rerank, shanjie_engine_set_rerank},
     {"set_rerank_level", &Settings::rerankLevel, shanjie_engine_set_rerank_level},
@@ -751,21 +748,17 @@ private:
         pred_.discard();
         shanjie_engine_free(engine_);
         engine_ = std::exchange(pending_, nullptr);
-        profile_ = 0;  // 新引擎是核心預設的 chat
         resetShown();
-        if (auto *ic = owner_.get()) {
-            clearUI(ic);  // 組字結束後還可能留著舊引擎的聯想列
-            applyProfile(ic);
-        }
+        if (auto *ic = owner_.get()) clearUI(ic);  // 組字結束後還可能留著舊引擎的聯想列
         SJ_INFO() << "engine swapped";
     }
 
     // 設定變了：其他設定直接送進現有的引擎（含等著換上的那顆），排列或詞包變了就重建。
-    // 組字中改了會動到目前組字的設定（setter、聊天／書面）時，先送出畫面上的字：setter 會改組字或清聯想列，
+    // 組字中改了會動到目前組字的設定（setter）時，先送出畫面上的字：setter 會改組字或清聯想列，
     // 舊的候選留在畫面上會選錯（windows 用 config_gen 叫 TIP 重畫）。只換排列或詞包不打斷：新引擎等組字結束才換上。
     void applySettings() {
         const Settings next = fromConfig(config_);
-        bool touchesComposition = next.profileMode != settings_.profileMode;
+        bool touchesComposition = false;
         for (const Setter &st : kSetters) touchesComposition |= next.*st.field != settings_.*st.field;
         if (auto *ic = owner_.get(); ic && engine_ && composing_ && touchesComposition) {
             endComposition(ic, isPassword(ic) ? 1 : 0);
@@ -775,7 +768,6 @@ private:
             if (e) applyChanged(e, prev, settings_);
         }
         if (!prev.sameEngine(settings_) || !engine_) rebuild();  // 沒有引擎（第一次載入失敗）也再試
-        if (auto *ic = owner_.get(); ic && engine_) applyProfile(ic);
     }
 
     // 換擁有者（docs/linux-port-plan.md §1.5）。舊 IC 還有焦點（不在同一個焦點群組，例如沒有 display 的
@@ -795,20 +787,8 @@ private:
             resetShown();
         }
         owner_ = ic->watch();
-        applyProfile(ic);
     }
 
-    // 聊天／書面：照設定（上游依程式自動挑，Shell.swift:640-652；Linux 拿不到程式名稱，見 ProfileOpt）。
-    void applyProfile(fcitx::InputContext *ic) {
-        const uint32_t profile = settings_.profileMode == static_cast<uint32_t>(ProfileOpt::Chat) ? 0 : 1;
-        SJ_DEBUG() << "program=" << ic->program() << " profile=" << profile;
-        if (profile == profile_) return;
-        if (snap([&](auto o) { return shanjie_engine_set_profile(engine_, profile, o); }) != 0) {
-            SJ_ERROR() << "set_profile failed";
-            return;
-        }
-        profile_ = profile;
-    }
 
     void endComposition(fcitx::InputContext *ic, uint32_t mode) {
         rerank_.discard();
@@ -997,7 +977,6 @@ private:
     Slots<RerankOps> rerank_;
     Slots<PredOps> pred_;
     fcitx::TrackableObjectReference<fcitx::InputContext> owner_;
-    uint32_t profile_ = 0;  // 核心預設 chat
     bool composing_ = false;
     int32_t lastSelected_ = -1;
     uint32_t lastVertical_ = 0;

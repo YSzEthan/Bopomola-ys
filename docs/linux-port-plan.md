@@ -131,7 +131,7 @@
 | abbreviation | 0 | | 兩邊 |
 | punct_layout / half_punct | 0 / 0 | | 兩邊 |
 | english / reversal_guard / key_order / overwrite | 1 / 1 / 1 / 0 | 0 / 1 / 1 / 1 | 兩邊 |
-| set_profile | 依程式決定，見 §1.7 | 0 | 兩邊 |
+| set_profile | 1（書面），見 §1.7 | 0 | 上游取不到程式時的值 |
 
 - 執行緒規則：`shanjie.h:9-11` 只說 `new*` 和 `load_*` 可以在別的執行緒做。setter 和暖機能在載入執行緒做，依據是同一條規則的前提「同一時間只有一條執行緒碰這個 handle」，Windows 也是這樣做。
 - 交接：
@@ -149,12 +149,13 @@
 
 上游兩邊依前景程式自動挑（`Shell.swift:640-652`、`windows/host/src/profile.rs:155-175`）：聊天程式清單裡的用 chat（0），其他用 formal（1）。
 
-Linux 做不到：
+Linux 做不到，2026-12-07 在 KDE Wayland（SteamOS）上用 `Controller1.DebugInfo` 查：
 
-- 2026-12-07 在 KDE Wayland 上用 `Controller1.DebugInfo` 查，Wayland 前端的 IC `program` 是空的（`program: frontend:wayland` 後面沒有名稱），自動挑一律落到書面。
-- 沒查過 X11／XIM 的程式；那邊也許拿得到名稱，但同一台機器上多數程式走 Wayland。
+- Wayland 前端只有一個 IC，所有程式共用，`program` 是空的。
+- 用 ibus 模組（`QT_IM_MODULE=ibus`）開 KWrite，ibus 前端的 `program` 是 DBus 連線編號（`:1.xxxxx`），不是程式名稱。
+- 主機沒有 Fcitx5 自己的 GTK／Qt 輸入模組（系統目錄唯讀，裝不上）。flatpak 程式的執行環境也許有，沒試。
 
-所以改成只讓使用者選一種：設定 `ProfileMode`（書面／聊天），預設書面，跟上游「取不到程式就是 formal」一樣。沒有聊天程式清單。
+所以固定書面（`set_profile(1)`，在建引擎時跟其他 setter 一起送），跟上游「取不到程式就是 formal」一樣；不給設定。
 
 ### 1.8 背景工作：語意校正與聯想列
 
@@ -250,7 +251,7 @@ DBus 測試項目：
 10. 語意校正：先用 `cli` 或核心測試找出一句會被重排的句子。(a) 打完之後等一下，會收到第二次 preedit，而且內容不同；(b) 打完立刻按 Enter：Enter 有在等，但不超過約 100 ms；工作在等待時間內跑完時，送出的是重排之後的句子。實測 Steam Deck 上這句（5 個字）校正一次要 96–104 ms、10 個字 188 ms，所以打完**立刻**按 Enter 通常送出的是 n-gram 的結果，這跟上游的 100 ms 上限一致，沒有改。
 11. 聯想列：打完一個詞後收到聯想列，第一格標 ⇥。
 12. 英文段開著、沒有候選字時，aux 區顯示「空白：英文斷開」。
-13. `program` 設成 `discord` 和 `kate` 各打一次，log 裡的 profile 都是 1（書面，不看程式名稱，見 §1.7）。
+13. （拿掉：聊天／書面固定書面，見 §1.7。）
 14. 卸載測試：在載入途中、以及打字中有背景工作正在跑時，各結束 fcitx5 一次。用 ASan 和 TSan 各編一次外掛跑這兩個情境，不能有洩漏或資料競爭的報告。
 15. 點組字區（`InvokeAction`）送出剛好一次；用 Ctrl+Alt+P 在組字途中關掉或打開內嵌組字後失去焦點，送出剛好一次（審查後加的回歸測試；修正前的外掛兩項都送兩次）。
 
@@ -270,11 +271,11 @@ DBus 測試項目：
 
 實作結果：
 
-- 25 個選項（`linux/addon/src/shanjie.cpp` 的 `ShanjieConfig`），預設值照 Windows，醫學詞包照 macOS 預設關，候選窗照 macOS 預設橫排（使用者要求）。存在 Fcitx5 的 `conf/shanjie.conf`；Fcitx5 自己的設定視窗與 `linux/settings/fcitx5-shanjie-settings` 改的是同一份。
-- 設定程式的分頁照上游 macOS（`docs/spec/macos-shell.md` §9.3）：一般（鍵盤、聊天／書面）、選字（選字、詞包、模糊輸入）、外觀（候選窗）、關於。上游的選字記憶與診斷頁對應的功能還沒做，所以沒有。
-- 還沒實作或 Linux 上做不到的功能（Shift 單按切換、中英自動補空白、瀏覽器第一個音節、依程式自動挑聊天／書面，見 §1.7）不放進設定。按鍵習慣固定微軟注音（`key_scheme` 1）；只在 Mac 按鍵習慣有作用的標點排列與部分符號半形也固定（0、0），不放進設定。
+- 24 個選項（`linux/addon/src/shanjie.cpp` 的 `ShanjieConfig`），預設值照 Windows，醫學詞包照 macOS 預設關，候選窗照 macOS 預設橫排（使用者要求）。存在 Fcitx5 的 `conf/shanjie.conf`；Fcitx5 自己的設定視窗與 `linux/settings/fcitx5-shanjie-settings` 改的是同一份。
+- 設定程式的分頁照上游 macOS（`docs/spec/macos-shell.md` §9.3）：一般（鍵盤）、選字（選字、詞包、模糊輸入）、外觀（候選窗）、關於。上游的選字記憶與診斷頁對應的功能還沒做，所以沒有。
+- 還沒實作或 Linux 上做不到的功能（Shift 單按切換、中英自動補空白、瀏覽器第一個音節、聊天／書面，固定書面，見 §1.7）不放進設定。按鍵習慣固定微軟注音（`key_scheme` 1）；只在 Mac 按鍵習慣有作用的標點排列與部分符號半形也固定（0、0），不放進設定。
 - 建引擎的執行緒同一時間只有一條。建好時比對建的途中設定有沒有再變：排列或詞包變了就再建一次，其他設定直接補送。
-- 驗證（第 4 步測試的第 16 項）：讀寫設定、關直排變橫排、組字中開醫學詞包（新引擎建好但組字結束才換上，組字不中斷）、聊天／書面二選一、存檔後重啟還在、設定程式的命令列與視窗自我測試（broadway 後端）。換詞包的重建實測約 820 ms（全新載入約 3.9 秒）。TSan、ASan 下沒有報告。
+- 驗證（第 4 步測試的第 16 項）：讀寫設定、關直排變橫排、組字中開醫學詞包（新引擎建好但組字結束才換上，組字不中斷）、存檔後重啟還在、設定程式的命令列與視窗自我測試（broadway 後端）。換詞包的重建實測約 820 ms（全新載入約 3.9 秒）。TSan、ASan 下沒有報告。
 - 沒驗證：設定程式的版面。broadway 後端在沒有瀏覽器連上時不畫圖，截不到畫面，要靠手動看。
 
 ### 第 7 步：CI 建 flatpak
