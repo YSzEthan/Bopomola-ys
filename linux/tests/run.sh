@@ -5,12 +5,19 @@
 #   linux/tests/run.sh                 先跑 stage.sh 已經產生的 linux/build/stage；不重跑 stage
 #   SHANJIE_SANITIZE=address|thread    用 ASan／TSan 編外掛（docs/linux-port-plan.md 第 4 步第 14 項）
 #   SHANJIE_FCITX5_CMD="flatpak run …" 換成 flatpak 的 fcitx5（run-flatpak.sh 用）
+#   SHANJIE_INSTALLED=1                測裝在系統 /usr 的外掛（deb 裝好之後）：不編、不指定資料目錄，用外掛自己的預設
 # 隔離：env -i 清環境，dbus-run-session 開私有 DBus，HOME 與 XDG 目錄都指到沙盒，不碰使用者正在用的 Fcitx5。
 set -e
 LINUX="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$LINUX"
 STAGE="$LINUX/build/stage"
-[ -f "$STAGE/lib/libcore.a" ] || { echo "先跑 linux/scripts/stage.sh" >&2; exit 1; }
+SYSTEM_ADDONS=/usr/lib/x86_64-linux-gnu/fcitx5
+if [ -n "$SHANJIE_INSTALLED" ]; then
+  [ -f "$SYSTEM_ADDONS/shanjie.so" ] || { echo "系統裡沒有 $SYSTEM_ADDONS/shanjie.so；先裝 deb" >&2; exit 1; }
+  SHANJIE_SKIP_BUILD=1
+else
+  [ -f "$STAGE/lib/libcore.a" ] || { echo "先跑 linux/scripts/stage.sh" >&2; exit 1; }
+fi
 
 BUILD="$LINUX/build/addon${SHANJIE_SANITIZE:+-$SHANJIE_SANITIZE}"
 PREFIX="$LINUX/build/prefix${SHANJIE_SANITIZE:+-$SHANJIE_SANITIZE}"
@@ -38,7 +45,13 @@ case "$SHANJIE_SANITIZE" in
   thread) PRELOAD="$(cc -print-file-name=libtsan.so)" ;;
 esac
 
-echo "fcitx5 $(fcitx5 --version 2>/dev/null)；外掛 $PREFIX/lib/fcitx5/shanjie.so"
+if [ -n "$SHANJIE_INSTALLED" ]; then
+  ADDON_DIRS="$SYSTEM_ADDONS" DATA_DIRS=/usr/share DATADIR_ENV=
+else
+  ADDON_DIRS="$PREFIX/lib/fcitx5:$SYSTEM_ADDONS" DATA_DIRS="$PREFIX/share:/usr/share"
+  DATADIR_ENV="${FCITX5_SHANJIE_DATADIR:-$STAGE/share/fcitx5-shanjie}"
+fi
+echo "fcitx5 $(fcitx5 --version 2>/dev/null)；外掛 ${ADDON_DIRS%%:*}/shanjie.so"
 STATUS=0
 env -i \
   PATH=/usr/bin:/bin \
@@ -48,9 +61,9 @@ env -i \
   XDG_DATA_HOME="$SANDBOX/home/.local/share" \
   XDG_CACHE_HOME="$SANDBOX/home/.cache" \
   XDG_RUNTIME_DIR="$SANDBOX/run" \
-  XDG_DATA_DIRS="$PREFIX/share:/usr/share" \
-  FCITX_ADDON_DIRS="$PREFIX/lib/fcitx5:/usr/lib/x86_64-linux-gnu/fcitx5" \
-  FCITX5_SHANJIE_DATADIR="${FCITX5_SHANJIE_DATADIR:-$STAGE/share/fcitx5-shanjie}" \
+  XDG_DATA_DIRS="$DATA_DIRS" \
+  FCITX_ADDON_DIRS="$ADDON_DIRS" \
+  ${DATADIR_ENV:+FCITX5_SHANJIE_DATADIR="$DATADIR_ENV"} \
   FCITX5_LOG="$SANDBOX/fcitx5.log" \
   ${PRELOAD:+SHANJIE_PRELOAD="$PRELOAD"} \
   ${SHANJIE_SANITIZE:+ASAN_OPTIONS=detect_leaks=1:log_path=$SANDBOX/asan} \

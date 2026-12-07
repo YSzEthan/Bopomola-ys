@@ -1,0 +1,25 @@
+fcitx5-shanjie：善解注音的非官方 Linux（Fcitx5）移植，與上游作者無關；問題請回報到
+https://github.com/YSzEthan/fcitx5-shanjie-ys 。上游：https://github.com/Nanako0129/BopoMola
+
+這個套件由幾個授權不同的部分組成，各部分的授權全文與逐檔署名在 @LICENSES@ ：
+
+程式（Fcitx5 外掛 shanjie.so、設定程式 fcitx5-shanjie-settings、靜態連結進外掛的核心）
+  授權：Apache-2.0
+  全文：@LICENSES@/LICENSE
+
+Rust 標準函式庫（靜態連結進外掛）
+  來源：https://github.com/rust-lang/rust
+  授權：MIT OR Apache-2.0
+
+詞庫、詞包與語言模型（/usr/share/fcitx5-shanjie 的 lexicon、packs、lm）
+  逐檔的來源、授權與署名：@LICENSES@/data.md
+  授權依檔案不同，包括：
+  - CC BY-SA 4.0（多數詞庫、詞包與全部語言模型）；通用署名：Wikipedia 與 Wiktionary 貢獻者、
+    CC-CEDICT 貢獻者（MDBG 發佈）
+  - CC BY-ND 3.0 臺灣：中華民國教育部《重編國語辭典修訂本》《國語辭典簡編本》的部分，
+    使用說明全文在 @LICENSES@/MOE-dict-revised-terms.txt、@LICENSES@/MOE-dict-concised-terms.txt
+  - MIT：小麥注音 McBopomofo 的 data.txt（@LICENSES@/McBopomofo-MIT.txt；片語源自 libtabe，BSD）
+  - BSD-3-Clause：name-suggestion-index（@LICENSES@/name-suggestion-index-BSD-3-Clause.txt）
+  - 政府資料開放授權條款：國家教育研究院、衛生福利部食品藥物管理署的資料
+  - CC0 1.0：部分手寫的表
+  常談表的逐句來源：@LICENSES@/colloquial-attribution.tsv

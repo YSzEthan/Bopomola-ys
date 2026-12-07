@@ -16,6 +16,9 @@
 | `tests/smoke.c` | 不經 Fcitx5，直接連 `libcore.a` 打 `su3cl3` + Enter |
 | `tests/run.sh` | 起一個隔離的 fcitx5，經 DBus 送鍵測試（`dbus_test.py`） |
 | `tests/run-flatpak.sh` | 同一套測試，改用主機上 flatpak 版的 Fcitx5 |
+| `packaging/deb/` | 做 deb（`build-deb.sh`） |
+| `packaging/flatpak/` | flatpak 版 Fcitx5 的擴充（`org.fcitx.Fcitx5.Addon.Shanjie`），由 CI 用 `flatpak-builder` 建 |
+| `packaging/flatpak-local/` | 不做擴充，直接放進本機 flatpak 版 Fcitx5 的資料目錄（開發用） |
 
 `build/` 是輸出，不進版控。
 
@@ -32,6 +35,13 @@ linux/tests/run-flatpak.sh        # 在主機上：flatpak 版 Fcitx5 的沙盒
 ```
 
 測試都在私有 DBus 與換過的 HOME 裡跑，不會動到正在用的 Fcitx5。
+
+## 版本與發版
+
+- 版本號只寫在 `addon/CMakeLists.txt` 的 `project()`；裝出去的登記檔在建置時補上 `Version=`。
+- CI（`.github/workflows/linux.yml`）每次 push 都跑測試；改到打包相關的檔、手動執行、或推 tag 時，另外做 deb 與 flatpak 擴充，裝起來再測一次。
+- 發版：把版本號改好後推 `linux-v<版本>` 的 tag（例如 `linux-v0.1.0`），CI 做完會把 deb 與 flatpak 放上 GitHub Release。tag 不用 `v` 開頭：那會觸發上游給 macOS 與 Windows 發版的 `release.yml`。
+- 第一次發版之前，要先確認各項資料的出處標示（`packaging/deb/copyright.in`、計畫 §4）。
 
 ## 授權
 

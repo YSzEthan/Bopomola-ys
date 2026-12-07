@@ -36,7 +36,7 @@ case "$1" in
     mkdir -p "$PREFIX/lib/fcitx5" "$PREFIX/share" "$DATA/fcitx5/addon" "$DATA/fcitx5/inputmethod"
     cp "$OUT/build/shanjie.so" "$PREFIX/lib/fcitx5/"
     cp -r "$LINUX/build/stage/share/fcitx5-shanjie" "$PREFIX/share/"
-    sed "s|^Library=.*|Library=$PREFIX/lib/fcitx5/shanjie|" "$LINUX/addon/data/shanjie-addon.conf" > "$DATA/fcitx5/addon/shanjie.conf"
+    sed "s|^Library=.*|Library=$PREFIX/lib/fcitx5/shanjie|" "$OUT/build/shanjie-addon.conf" > "$DATA/fcitx5/addon/shanjie.conf"
     cp "$LINUX/addon/data/shanjie-im.conf" "$DATA/fcitx5/inputmethod/shanjie.conf"
     # 設定程式在沙盒外面用主機的 python3 與 GTK 4 執行，經 session bus 連到沙盒裡的 fcitx5。
     # 用 /usr/bin/python3：PATH 上第一個 python3 不一定有 PyGObject。

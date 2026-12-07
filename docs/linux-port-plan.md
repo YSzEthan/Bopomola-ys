@@ -398,16 +398,23 @@ DBus 測試項目：
 - 驗證（第 4 步測試的第 16 項）：讀寫設定、關直排變橫排、組字中開醫學詞包（新引擎建好但組字結束才換上，組字不中斷）、存檔後重啟還在、設定程式的命令列與視窗自我測試（broadway 後端）。換詞包的重建實測約 820 ms（全新載入約 3.9 秒）。TSan、ASan 下沒有報告。
 - 沒驗證：設定程式的版面。broadway 後端在沒有瀏覽器連上時不畫圖，截不到畫面，要靠手動看。
 
-### 第 7 步：CI
+### 第 7 步：CI 與打包
 
-- `.github/workflows/linux.yml`：push 到 `linux-port` 或手動執行時跑。上游的 `ci.yml` 只在 push 到 main 與 PR 時跑、`release.yml` 只在 `v*` tag 時跑，所以 push 這個分支只會跑這一個。
-- 流程：
+做法照 fcitx5-vanguard 的 `build.yml`：產出 deb 與 flatpak 擴充，推版本 tag 時才放上 GitHub Release。
+
+- `.github/workflows/linux.yml`：push 到 `linux-port`、推 `linux-v*` tag、或手動執行時跑。上游的 `ci.yml` 只在 push 到 main 與 PR 時跑、`release.yml` 只在 `v*` tag 時跑，所以這裡的 tag 用 `linux-v` 開頭，避開上游的發版流程。
+- 每次都跑：
   1. 在 Ubuntu 24.04 裝 fcitx5 開發檔、GTK 4（含 `gtk4-broadwayd`）、python3-dbus；Rust 用上游 `ci.yml` 的同一版 1.97.1。
   2. 抓模型：照原樣用上游的 `scripts/fetch-models.sh`，只把它讀的 repo 換成上游 `Nanako0129/BopoMola`（fork 沒有那些 Release），下載後用 `data/*.sha256` 核對。
-  3. `linux/scripts/stage.sh`，再跑 `linux/tests/run.sh` 的全部 DBus 測試。
-  4. 第 14、16 項另外用 ASan、TSan 各跑一次。
-- **不上傳產物**（使用者選 A，2026-12-08）：artifact 裡會有詞庫與模型，算散布，要先確認各項資料的出處標示（§4）。上游的做法是 CI 把安裝檔上傳成保留幾天的 artifact、正式發布只在 tag 時放上 Release（`docs/spec/release-and-ci.md`）；出處確認後再照這個做法加上傳。
-- 還沒做：flatpak manifest 與 `flatpak-builder`，目前只有本機安裝腳本。
+  3. `linux/scripts/stage.sh`，再跑 `linux/tests/run.sh` 的全部 DBus 測試；第 14、16 項另外用 ASan、TSan 各跑一次。
+- 只在要打包時做（使用者決定不必每次都做，2026-12-08）：這次 push 改到 `linux/packaging/`、`linux/addon/CMakeLists.txt` 或這個 workflow，或手動執行，或推 tag。
+  1. `linux/packaging/deb/build-deb.sh` 做 deb，用 `apt-get install` 裝起來，`SHANJIE_INSTALLED=1 run.sh` 測裝在 `/usr` 的外掛。
+  2. `flatpak-builder` 用 `linux/packaging/flatpak/org.fcitx.Fcitx5.Addon.Shanjie.yaml` 建擴充；SDK 版本跟著 flathub 上的 Fcitx5。KDE SDK 沒有 Rust，所以核心用前面 `stage.sh` 編好的 `libcore.a`。
+  3. 把擴充裝進 flatpak 版 Fcitx5，`SHANJIE_FLATPAK_EXTENSION=1 run-flatpak.sh` 在沙盒裡跑測試。
+- 推 `linux-v<版本>` tag：tag 要跟 `CMakeLists.txt` 的版本一致，不一致就失敗；做完把 deb 與 flatpak 放上 Release。
+- 平常不上傳產物：產物裡有詞庫與模型，算散布。第一次發版之前要先確認出處標示（§4）。
+- 版本號只寫在 `linux/addon/CMakeLists.txt`；裝出去的登記檔在建置時補上 `Version=`。
+- deb 的 Maintainer 預設用 GitHub 的 noreply 位址，不放私人信箱（`SHANJIE_MAINTAINER` 可以改）。
 
 ## 4. 散布時要附的授權
 

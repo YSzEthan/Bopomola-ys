@@ -43,5 +43,10 @@ install(DIRECTORY "${SHANJIE_STAGE}/share/fcitx5-shanjie/" DESTINATION "${SHANJI
 install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../settings/fcitx5-shanjie-settings" DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../settings/org.fcitx.Fcitx5.Addon.Shanjie.Settings.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
-install(FILES data/shanjie-addon.conf RENAME shanjie.conf DESTINATION "${CMAKE_INSTALL_DATADIR}/fcitx5/addon")
+# 版本號只寫在上面的 project()：裝出去的登記檔在這裡補上 Version=，repo 裡的登記檔不寫（測試直接用 repo 那一份）。
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data/shanjie-addon.conf)
+file(READ data/shanjie-addon.conf SHANJIE_ADDON_CONF)
+string(REPLACE "Category=InputMethod\n" "Category=InputMethod\nVersion=${PROJECT_VERSION}\n" SHANJIE_ADDON_CONF "${SHANJIE_ADDON_CONF}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/shanjie-addon.conf" "${SHANJIE_ADDON_CONF}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/shanjie-addon.conf" RENAME shanjie.conf DESTINATION "${CMAKE_INSTALL_DATADIR}/fcitx5/addon")
 install(FILES data/shanjie-im.conf RENAME shanjie.conf DESTINATION "${CMAKE_INSTALL_DATADIR}/fcitx5/inputmethod")

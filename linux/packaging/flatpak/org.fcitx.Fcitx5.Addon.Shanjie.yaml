@@ -1,0 +1,42 @@
+# 非官方的 Linux 移植，與上游無關。
+#
+# flatpak 版 Fcitx5（org.fcitx.Fcitx5）的擴充，做法照 fcitx5-vanguard 的 packaging/flatpak。
+# 擴充點 org.fcitx.Fcitx5.Addon 掛在 /app/addons/<名稱>/；Fcitx5 的啟動腳本（/app/bin/fcitx5）會把每個擴充的
+# lib/fcitx5 加進 FCITX_ADDON_DIRS、share 加進 XDG_DATA_DIRS。所以前綴設成 /app/addons/Shanjie，
+# 外掛的預設資料目錄就是 /app/addons/Shanjie/share/fcitx5-shanjie。
+#
+# sdk 必須跟 flathub 上的 org.fcitx.Fcitx5 同一版（寫這份時是 6.11；CI 會查出來並改掉下面那一行）。
+# Fcitx5 的開發檔在 Fcitx5 應用程式自己的 /app 裡（build-extension 時看得到）。
+# KDE SDK 裡沒有 Rust：核心先在外面用 linux/scripts/stage.sh 編好（linux/build/stage），這裡只編外掛並連結 libcore.a。
+id: org.fcitx.Fcitx5.Addon.Shanjie
+branch: stable
+runtime: org.fcitx.Fcitx5
+runtime-version: stable
+sdk: org.kde.Sdk//6.11
+build-extension: true
+separate-locales: false
+build-options:
+  prefix: /app/addons/Shanjie
+  no-debuginfo: true
+modules:
+  - name: fcitx5-shanjie
+    buildsystem: cmake-ninja
+    subdir: addon
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      # flatpak-builder 的建置目錄固定在 /run/build/<模組名稱>。
+      - -DSHANJIE_STAGE=/run/build/fcitx5-shanjie/stage
+    sources:
+      # 路徑相對於這個檔案。
+      - type: dir
+        path: ../../addon
+        dest: addon
+      # 設定程式會一起裝進擴充，但沙盒裡沒有 GTK 4 的 Python 綁定，跑不起來；
+      # 要在沙盒外面用主機的 python3 執行它（見 linux/README.md）。
+      - type: dir
+        path: ../../settings
+        dest: settings
+      - type: dir
+        path: ../../build/stage
+        dest: stage
