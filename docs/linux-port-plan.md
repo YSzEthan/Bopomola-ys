@@ -120,6 +120,7 @@
 | `demote` | 1 | |
 | `rerank` / `rerank_level` | 1 / 1 | 0 / |
 | `prediction` | 1 | |
+| `pred_async` | 1 | 0 |
 | `candidate_vertical` | 1 | 0 |
 | `vertical_expand` | 1 | 0 |
 | `fuzzy` | 0 | |
@@ -137,7 +138,7 @@
 
 ### 1.7 語意校正（rerank）
 
-一條常駐的工作執行緒，加一組由同一把 mutex 保護的狀態，照 Windows 的 `Slots`（`windows/host/src/rerank.rs:20-80`）：
+每種背景工作各用一條常駐的工作執行緒，加一組由同一把 mutex 保護的狀態，照 Windows 的 `Slots`（`windows/host/src/rerank.rs:20-80`）。下面用語意校正說明；聯想列用同一套，見 §1.7.1。
 
 | 欄位 | 意思 |
 |---|---|
@@ -164,7 +165,20 @@
   3. free `queued` 和 `done` 裡剩下的 job
   4. `shanjie_engine_free`
 - `EventDispatcher` 的 API 照 fcitx5 5.1.7 的 `fcitx-utils/eventdispatcher.h`：`attach` 和 `detach` 必須在主執行緒呼叫，`schedule` 可以在任何執行緒呼叫。
-- 聯想列維持同步計算（`set_pred_async 0`，核心預設）。**這一點刻意跟 Windows 不同**（Windows 是 1，`windows/host/src/engine.rs:809`）：放到背景要再加一組 `pred_take`、`pred_run`、`pred_apply`。最小可用版先用同步，量過按鍵延遲再決定要不要改。
+### 1.7.1 聯想列（背景計算）
+
+跟 macOS、Windows 一樣用 `set_pred_async(1)`：
+- macOS：偏好鍵 `predictionAsync`，沒有這個鍵就算開（`docs/spec/macos-shell.md:555`、`macos/Sources/ShanjieKit/Shell.swift:1640-1670`）。
+- Windows：固定開，有自己的預測執行緒和 `PRED` 槽（`windows/host/src/engine.rs:809`、`docs/spec/windows-tip.md:162`）。
+- 上游 `docs/spec/prediction.md:393` 寫「Windows 預設不開」，跟 Windows 的程式不一致。這裡以程式為準。
+
+做法：
+- 用同一個槽的型別再開一份 `pred` 槽，加一條自己的工作執行緒，跟 Windows 一樣。
+- 函式換成 `shanjie_engine_pred_take`、`shanjie_pred_run`、`shanjie_engine_pred_apply`、`shanjie_pred_free`。
+- 主執行緒在三個地方呼叫 `pred_take`：`key` 之後、`pick` 之後、`rerank_apply` 回 0 之後（同 `windows-tip.md:789`）。
+- `pred_apply` 回 0 就重畫，回 5 不做事。核心欠著的列被某個鍵自己算掉時，也是回 5（`shanjie.h:676-681`）。
+- 換擁有者、換引擎時，兩個槽都要 `discard`；結束時兩條執行緒都要 join。
+- Enter 前只等語意校正那份 job，不等聯想列。Windows 的 `ENTER_WAIT` 只看 `RR`，而且核心送出時會自己把欠著的列清掉。
 
 ### 1.8 先不做
 
