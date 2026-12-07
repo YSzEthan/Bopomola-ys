@@ -1,0 +1,37 @@
+> **非官方的 Linux 移植，與上游作者無關。** 這個目錄是 fork 自 [Nanako0129/BopoMola](https://github.com/Nanako0129/BopoMola)（Apache-2.0）之後另外加的 Fcitx5 外殼。問題請回報到這個 fork，不要去問上游。
+
+# Fcitx5 外掛（實驗中）
+
+把上游的核心（`core/`，經 `core/include/shanjie.h` 的 C 介面）接到 Fcitx5，做成注音輸入法。設計與每一條行為的依據在 [`docs/linux-port-plan.md`](../docs/linux-port-plan.md)。
+
+目前是最小可用版：可以打注音、選字、送出，語意校正與聯想列在背景算。設定程式、選字學習、單按 Shift 切換等還沒做（計畫 §1.9）。
+
+## 目錄
+
+| 路徑 | 內容 |
+|---|---|
+| `scripts/stage.sh` | 編核心（`libcore.a`）與 `shanjie-eval`，產生 `.sjlx`、`.sjpi`，整理資料目錄到 `build/stage/` |
+| `addon/` | 外掛本體（`src/shanjie.cpp`）、CMake、兩份 Fcitx5 登記檔 |
+| `tests/smoke.c` | 不經 Fcitx5，直接連 `libcore.a` 打 `su3cl3` + Enter |
+| `tests/run.sh` | 起一個隔離的 fcitx5，經 DBus 送鍵測試（`dbus_test.py`） |
+| `tests/run-flatpak.sh` | 同一套測試，改用主機上 flatpak 版的 Fcitx5 |
+
+`build/` 是輸出，不進版控。
+
+## 建置與測試
+
+需要一個有 fcitx5 開發檔、cmake、C++20 編譯器與 Rust 的環境（測試時用的是 Ubuntu 24.04 容器，fcitx5 5.1.7）。模型要先用上游的 `scripts/fetch-models.sh` 下載到 `data/lm/`。
+
+```sh
+linux/scripts/stage.sh            # 核心與資料，約 350 MB
+linux/tests/run.sh                # 編外掛並跑 DBus 測試
+SHANJIE_SANITIZE=thread linux/tests/run.sh      # TSan 版；address 是 ASan
+SHANJIE_SANITIZE=address linux/tests/run.sh 14  # 卸載測試
+linux/tests/run-flatpak.sh        # 在主機上：flatpak 版 Fcitx5 的沙盒
+```
+
+測試都在私有 DBus 與換過的 HOME 裡跑，不會動到正在用的 Fcitx5。
+
+## 授權
+
+外掛程式碼與上游同樣是 Apache-2.0。詞庫與模型各有授權（見 [`LICENSES/data.md`](../LICENSES/data.md)），`stage.sh` 會把需要附的授權檔放進 `share/fcitx5-shanjie/LICENSES/`。散布前的完整清單見計畫 §4，還沒定案。

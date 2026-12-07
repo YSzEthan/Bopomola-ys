@@ -42,7 +42,7 @@
   - 字母轉小寫，Shift 後的符號用美式鍵盤表轉回原本的鍵。
   - 上游兩邊都用實體鍵位（Windows 用 VK 碼、macOS 用 keyCode）。用 keysym 只在美式配置下結果相同，列為已知限制。
   - 不用 keycode 的原因：DBus 測試送的 keycode 是 0。
-- 密碼欄（`CapabilityFlag::PasswordOrSensitive`）：組字照常，不顯示聯想列，結束規則見 §1.5。
+- 密碼欄（`CapabilityFlag::PasswordOrSensitive`）：組字照常，不顯示聯想列和英文斷開提示，結束規則見 §1.5。只帶 `Password` 的欄位，Fcitx5 預設改用鍵盤輸入法，外掛收不到鍵（`instance.cpp:1626`，`AllowInputMethodForPassword` 預設關）；外掛的這條路徑只有 `Sensitive`，或使用者打開那個選項時才會走到。
 
 ### 1.2 輸出怎麼處理
 
@@ -63,7 +63,7 @@
 - 格式：
   - 整段加底線。
   - 高亮範圍優先用英文段（`english_run_*`），沒有英文段才用 `active_span_*`，跟 Windows 一樣（`windows/tip/src/doc.rs:157-163`）。
-- 組字內容、游標、英文段都跟上次一樣，而且沒有 commit 時，不重送（macOS `Shell.swift:2680-2690`）。
+- 每次都送 `updatePreedit`，不做 macOS 的去重（`Shell.swift:2680-2690` 是為了 marked text 會重設 App 狀態，Fcitx5 沒有這個問題，而且自己會略過重複的空組字，`inputcontext.cpp:457-461`）。原本照 macOS 去重；審查發現去重的鍵沒包含 Preedit 旗標，切換內嵌組字後會漏送，所以拿掉。
 - 客戶端支援 Preedit 就用 `setClientPreedit`，不支援就用 `setPreedit`（vanguard 的寫法）。
 - 提示：英文段開著、又沒有候選字時，在 aux 區顯示「空白：英文斷開」。兩邊上游都有（`windows-tip.md` §3.15、`Shell.swift:2701`）。
 
@@ -89,17 +89,18 @@
 
 **目標跟上游一樣：組字結束時，畫面上的字留在文件裡。** macOS 用 mode 0 送出（`Shell.swift:2332-2353`）；Windows 的字本來就寫在文件裡，結束組字時留著（`windows-tip.md:173`）。在 Fcitx5 上要做到同樣的結果，得看是誰負責送字：
 
-- **失去焦點時，Fcitx5 會自己把客戶端的組字送出去，然後 reset**，並要求輸入法不要再送一次（fcitx5 5.1.7 `fcitx/event.h:81-96`；可用 `[Output/DontCommitPreeditWhenUnfocus]` 關掉）。這也解釋了 vanguard 遇過的重複送字。
+- **失去焦點時，Fcitx5 會自己把客戶端的組字送出去，然後 reset**，並要求輸入法不要再送一次（fcitx5 5.1.7 `fcitx/event.h:81-96`、`instance.cpp:1037-1051`。`event.h` 的註解提到 `[Output/DontCommitPreeditWhenUnfocus]`，但 5.1.7 的處理程式只看 `ClientUnfocusCommit`，沒讀這個設定）。這也解釋了 vanguard 遇過的重複送字。
 - 客戶端帶有 `ClientUnfocusCommit` 時（`capabilityflags.h:29`），改由客戶端自己送。
 - 組字如果放在面板上（`setPreedit`，客戶端不支援 Preedit），Fcitx5 不會送。
 
 | 事件 | 做法 |
 |---|---|
-| 擁有者失去焦點（`reset` 的 `event.type()` 是 `InputContextFocusOut`），組字放在客戶端 preedit | mode 1 只清引擎狀態，字由 Fcitx5 或客戶端送出 |
-| 擁有者失去焦點，組字放在面板（`setPreedit`） | mode 0，自己送出 |
+| 擁有者失去焦點（走 `deactivate`，`event.type()` 是 `InputContextFocusOut`；`instance.cpp:1054-1057`），客戶端組字裡有字 | mode 1 只清引擎狀態，字由 Fcitx5 或客戶端送出。判斷看 `clientPreedit()` 是不是空的，不看 Preedit 旗標：旗標在打字途中可以被 `TogglePreedit`（預設 Ctrl+Alt+P）切換 |
+| 擁有者失去焦點，客戶端組字是空的（字在面板上） | mode 0，自己送出 |
+| 點了組字區（`InvokeAction`） | mode 0 送出一次並 `filter`。不能用 Fcitx5 的預設做法：它先送客戶端組字、再呼叫 `reset()`，字會送兩次（`inputmethodengine.cpp:46-53`）。所以外掛繼承 `InputMethodEngineV3` |
 | 擁有者切換輸入法（`deactivate` 的事件是 `InputContextSwitchInputMethod`） | mode 0，自己送出（vanguard 的測試已經驗證這條路徑不會重複送字） |
 | 擁有者收到客戶端的 `reset`（其他事件類型） | mode 0，跟 macOS `commitComposition` 一樣。是否會重複送字由 DBus 測試驗證 |
-| 換擁有者（別的 IC 送鍵進來） | mode 1，清空兩個背景槽，再處理這個鍵。舊 IC 失去焦點時字已經送出了；走到這裡代表舊 IC 沒有焦點，不能把字送進去（`windows-tip.md:173`） |
+| 換擁有者（別的 IC 送鍵進來） | 舊 IC 已經沒有焦點：mode 1，清空兩個背景槽，再處理這個鍵（失去焦點時字已經處理過，`windows-tip.md:173`）。**舊 IC 還有焦點**：mode 0 送給舊 IC。實作時 DBus 測試發現，沒有 display 的客戶端不屬於任何焦點群組，另一個 IC FocusIn 時舊 IC 不會失去焦點，原本的 mode 1 會把字丟掉 |
 | 非擁有者的上述事件 | 不處理 |
 | 密碼欄（`PasswordOrSensitive`） | 一律 mode 1；preedit 加上 `TextFormatFlag::DontCommit`（`textformatflags.h:23`），讓 Fcitx5 失去焦點時也不送 |
 
@@ -139,7 +140,7 @@
   - handle 不放在 lambda 裡：`detach` 之後那個 lambda 不會執行，放在裡面的 handle 就漏掉了。
 - 載入完成前，所有鍵都放行。
 - 外掛被卸載時（包括還在載入的時候）：
-  1. 設停止旗標，join 載入執行緒。
+  1. join 載入執行緒。核心的載入不能中途取消，所以載入途中卸載會等到載入做完（約 4 秒）。
   2. `detach`。
   3. 如果槽裡還有沒取走的引擎，`engine_free`。
 - macOS 第一次是在主執行緒同步載入。我們不這樣做，因為 Fcitx5 啟動時不能卡住。
@@ -241,14 +242,15 @@ DBus 測試項目：
 4. PageDown 只在直排候選窗開著時才被吃掉，其他時候放行；開著 NumLock 時也是同樣結果。
 5. Esc 清掉組字；客戶端 `Reset` 時剛好送出一次。
 6. **FocusOut 依能力旗標分四種組合測**：有或沒有 `Preedit`，乘上有或沒有 `ClientUnfocusCommit`。每一種的 `CommitString` 總數都要剛好是「應該送出的次數」（0 或 1）。切換輸入法時剛好送出一次。
-7. 換擁有者：第二個 IC 打字時，第一個 IC 沒有收到任何送出的字；非擁有者的 FocusOut 不影響擁有者。
+7. 換擁有者：兩個 IC 都沒有 display（不在焦點群組裡），第一個組字中第二個 FocusIn 並打字：第一個收到自己的字剛好一次，第二個照常打字送出，第一個不再收到別的字。
 8. Alt+字母 被放行；開著 NumLock 也能打字；按 F5 時會先送出組字，再放行這個鍵。
-9. 密碼欄（`SetCapability` 帶上 Password）：FocusOut 沒有送出任何字；preedit 帶有 DontCommit。
-10. 語意校正：先用 `cli` 或核心測試找出一句會被重排的句子。(a) 打完之後等一下，會收到第二次 preedit，而且內容不同；(b) 打完立刻按 Enter，送出的是重排之後的句子。
+9. 密碼欄：只帶 Password 時鍵被放行（Fcitx5 改用鍵盤）；帶 Sensitive 時照常組字、preedit 帶 DontCommit、沒有聯想列和英文提示、FocusOut 沒有送出任何字。
+10. 語意校正：先用 `cli` 或核心測試找出一句會被重排的句子。(a) 打完之後等一下，會收到第二次 preedit，而且內容不同；(b) 打完立刻按 Enter：Enter 有在等，但不超過約 100 ms；工作在等待時間內跑完時，送出的是重排之後的句子。實測 Steam Deck 上這句（5 個字）校正一次要 96–104 ms、10 個字 188 ms，所以打完**立刻**按 Enter 通常送出的是 n-gram 的結果，這跟上游的 100 ms 上限一致，沒有改。
 11. 聯想列：打完一個詞後收到聯想列，第一格標 ⇥。
 12. 英文段開著、沒有候選字時，aux 區顯示「空白：英文斷開」。
 13. `program` 設成 `discord` 和 `kate` 各打一次，log 裡的 profile 分別是 0 和 1。
 14. 卸載測試：在載入途中、以及打字中有背景工作正在跑時，各結束 fcitx5 一次。用 ASan 和 TSan 各編一次外掛跑這兩個情境，不能有洩漏或資料競爭的報告。
+15. 點組字區（`InvokeAction`）送出剛好一次；用 Ctrl+Alt+P 在組字途中關掉或打開內嵌組字後失去焦點，送出剛好一次（審查後加的回歸測試；修正前的外掛兩項都送兩次）。
 
 ### 第 5 步：量記憶體
 
