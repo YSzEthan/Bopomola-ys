@@ -27,7 +27,7 @@ PAGES = [
     ("english", "中英混打", ["English", "EnglishKeyOrder", "EnglishReversalGuard", "EnglishOverwrite"]),
     ("packs", "詞包", ["PackACG", "PackQuotes", "PackIT", "PackMeme", "PackBeauty", "PackMedical"]),
     ("fuzzy", "模糊輸入", ["FuzzyEnEng", "FuzzyZhZ", "FuzzyChC", "FuzzyShS", "FuzzyAdjacent", "FuzzyOneSymbol"]),
-    ("profile", "聊天／書面", ["ProfileMode", "ChatPrograms"]),
+    ("profile", "聊天／書面", ["ProfileMode"]),
 ]
 
 # 說明文字。有引號出處的照上游設定程式的原文（windows/settings-ui、macos）。
@@ -51,8 +51,8 @@ HELP = {
     "PackMedical": "收錄醫學名詞與藥品名稱。",
     "FuzzyAdjacent": "打出詞庫沒有的讀音時，改用鍵盤上左右相鄰的鍵來猜；只適用標準鍵盤排列。開著時 go、cp、cup 這類字會被收成中文，不會變英文；要英文就按住 Shift 打，或把這個關掉。",
     "FuzzyOneSymbol": "打出詞庫沒有的讀音時，把聲母、介音或韻母換一個符號來猜（標準與倚天排列皆適用）。",
-    "ProfileMode": "聊天語氣與書面語氣的候選排序不同。依程式自動：下面清單裡的程式用聊天，其他程式用書面。",
-    "ChatPrograms": "填 Fcitx5 回報的程式名稱，通常是執行檔名（例如 discord）。只在「依程式自動」時有用。",
+    "ProfileMode": "聊天偏好口語的說法，書面偏好正式文章的用詞；兩者用不同的語料打分。"
+                   "上游會依程式自動切換，Linux 上 Fcitx5 拿不到程式名稱，所以在這裡選一種。",
 }
 
 # 改了要在背景重建詞庫的選項（外掛的 Settings::sameEngine）。
@@ -66,7 +66,6 @@ DEPENDS = {
     "EnglishKeyOrder": ("English", "True"),
     "EnglishReversalGuard": ("English", "True"),
     "EnglishOverwrite": ("English", "True"),
-    "ChatPrograms": ("ProfileMode", "Auto"),
 }
 
 ABOUT = (
@@ -120,17 +119,8 @@ class Fcitx:
         return values, options
 
     def write(self, key, value):
-        """value 是字串，或字串清單（List|String）。"""
-        if isinstance(value, list):
-            inner = GLib.Variant("a{sv}", {str(i): GLib.Variant("s", v) for i, v in enumerate(value)})
-        else:
-            inner = GLib.Variant("s", value)
-        payload = GLib.Variant("a{sv}", {key: inner})
+        payload = GLib.Variant("a{sv}", {key: GLib.Variant("s", value)})
         self._call("SetConfig", GLib.Variant("(sv)", (CONFIG_URI, payload)), None)
-
-
-def list_value(value):
-    return [value[k] for k in sorted(value, key=int)] if isinstance(value, dict) else []
 
 
 def check_pages(options):
@@ -160,13 +150,10 @@ def run_command_line(arguments):
         if allowed is not None and text not in allowed:
             print(f"{key} 只能是 {'、'.join(allowed)}", file=sys.stderr)
             return 1
-        value = [v for v in text.split(",") if v] if kind.startswith("List") else text
-        fcitx.write(key, value)
+        fcitx.write(key, text)
         values, options = fcitx.read()
     for key, option in options.items():
-        value = values.get(key)
-        shown = ",".join(list_value(value)) if option["type"].startswith("List") else value
-        print(f"{key}={shown}\t{option['label']}")
+        print(f"{key}={values.get(key)}\t{option['label']}")
     return 0
 
 
@@ -199,28 +186,9 @@ def run_window(arguments):
                 self.control = Gtk.DropDown.new_from_strings(option["labels"])
                 self.control.set_valign(Gtk.Align.CENTER)
                 self.control.connect("notify::selected", self.on_dropdown)
-            elif kind == "List|String":
-                self.control = self.build_list()
-                self.box.set_orientation(Gtk.Orientation.VERTICAL)
             else:
                 self.control = Gtk.Label(label=f"（不支援的型別 {kind}）")
             self.box.append(self.control)
-
-        def build_list(self):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            self.list_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-            self.list_box.add_css_class("boxed-list")
-            box.append(self.list_box)
-            adder = Gtk.Box(spacing=6)
-            self.entry = Gtk.Entry(placeholder_text="程式名稱", hexpand=True)
-            self.entry.connect("activate", lambda _e: self.on_add())
-            add = Gtk.Button(label="加入")
-            add.connect("clicked", lambda _b: self.on_add())
-            adder.append(self.entry)
-            adder.append(add)
-            box.append(adder)
-            self.items = []
-            return box
 
         def show(self, value):
             self.updating = True
@@ -229,17 +197,6 @@ def run_window(arguments):
                 self.control.set_active(value == "True")
             elif kind == "Enum" and value in self.option["enum"]:
                 self.control.set_selected(self.option["enum"].index(value))
-            elif kind == "List|String":
-                self.items = list_value(value)
-                while (child := self.list_box.get_first_child()) is not None:
-                    self.list_box.remove(child)
-                for item in self.items:
-                    line = Gtk.Box(spacing=6, margin_start=8, margin_end=4, margin_top=2, margin_bottom=2)
-                    line.append(Gtk.Label(label=item, xalign=0, hexpand=True))
-                    remove = Gtk.Button(icon_name="list-remove-symbolic", tooltip_text="移除")
-                    remove.connect("clicked", lambda _b, name=item: self.on_remove(name))
-                    line.append(remove)
-                    self.list_box.append(line)
             self.updating = False
 
         def on_switch(self, switch, _spec):
@@ -249,15 +206,6 @@ def run_window(arguments):
         def on_dropdown(self, dropdown, _spec):
             if not self.updating:
                 self.window.write(self, self.option["enum"][dropdown.get_selected()])
-
-        def on_add(self):
-            name = self.entry.get_text().strip()
-            if name and name not in self.items:
-                self.window.write(self, self.items + [name])
-            self.entry.set_text("")
-
-        def on_remove(self, name):
-            self.window.write(self, [item for item in self.items if item != name])
 
     class Window(Gtk.ApplicationWindow):
         def __init__(self, application):
@@ -393,7 +341,7 @@ def run_window(arguments):
 def main():
     parser = argparse.ArgumentParser(description=WINDOW_TITLE)
     parser.add_argument("--list", action="store_true", help="列出全部設定與目前的值")
-    parser.add_argument("--set", metavar="KEY=VALUE", help="寫一項（清單用逗號分隔）")
+    parser.add_argument("--set", metavar="KEY=VALUE", help="寫一項")
     parser.add_argument("--check", action="store_true", help="檢查分頁表有沒有漏掉外掛的選項")
     parser.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     arguments = parser.parse_args()

@@ -263,9 +263,11 @@ SJ_LABELS(LayoutOpt, "標準", "倚天");
 enum class PunctOpt { Apple, McBopomofo };
 FCITX_CONFIG_ENUM_NAME(PunctOpt, "Apple", "McBopomofo");
 SJ_LABELS(PunctOpt, "蘋果", "小麥");
-enum class ProfileOpt { Auto, Chat, Formal };
-FCITX_CONFIG_ENUM_NAME(ProfileOpt, "Auto", "Chat", "Formal");
-SJ_LABELS(ProfileOpt, "依程式自動", "一律聊天", "一律書面");
+// 上游依程式自動挑聊天或書面；Linux 的 Wayland 前端不給程式名稱（ic->program() 是空的，2026-12-07 在 KDE 上實測），
+// 自動挑不出來，所以只讓使用者選一種（docs/linux-port-plan.md §1.7）。
+enum class ProfileOpt { Formal, Chat };
+FCITX_CONFIG_ENUM_NAME(ProfileOpt, "Formal", "Chat");
+SJ_LABELS(ProfileOpt, "書面", "聊天");
 enum class RerankOpt { Conservative, Standard, Aggressive };
 FCITX_CONFIG_ENUM_NAME(RerankOpt, "Conservative", "Standard", "Aggressive");
 SJ_LABELS(RerankOpt, "保守", "標準", "積極");
@@ -278,10 +280,7 @@ FCITX_CONFIGURATION(
     fcitx::OptionWithAnnotation<PunctOpt, PunctOptLabels> punctLayout{this, "PunctLayout", "中文句讀鍵位（按鍵習慣為 Mac 時）",
                                                                       PunctOpt::Apple};
     fcitx::Option<bool> halfPunct{this, "HalfPunct", "部分符號使用半形（按鍵習慣為 Mac 時）", false};
-    fcitx::OptionWithAnnotation<ProfileOpt, ProfileOptLabels> profileMode{this, "ProfileMode", "聊天／書面", ProfileOpt::Auto};
-    fcitx::Option<std::vector<std::string>> chatPrograms{
-        this, "ChatPrograms", "聊天程式（依程式自動時）",
-        {"discord", "telegram-desktop", "signal-desktop", "slack", "element-desktop"}};
+    fcitx::OptionWithAnnotation<ProfileOpt, ProfileOptLabels> profileMode{this, "ProfileMode", "聊天／書面", ProfileOpt::Formal};
     fcitx::Option<bool> prediction{this, "Prediction", "即時預測", true};
     fcitx::Option<bool> abbreviation{this, "Abbreviation", "可省略韻母", false};
     fcitx::Option<bool> english{this, "English", "中英混打", true};
@@ -311,7 +310,6 @@ FCITX_CONFIGURATION(
 struct Settings {
     uint32_t keyScheme, layout, punctLayout, halfPunct, profileMode, prediction, abbreviation, english, keyOrder,
         reversalGuard, overwrite, demote, rerank, rerankLevel, packs, fuzzy, tone3, vertical;
-    std::vector<std::string> chatPrograms;
 
     bool sameEngine(const Settings &o) const { return layout == o.layout && packs == o.packs; }
 };
@@ -339,7 +337,6 @@ Settings fromConfig(const ShanjieConfig &c) {
               (*c.fuzzyAdjacent ? 16u : 0) | (*c.fuzzyOneSymbol ? 32u : 0);
     s.tone3 = *c.tone3;
     s.vertical = *c.candidateVertical;
-    s.chatPrograms = *c.chatPrograms;
     return s;
 }
 
@@ -778,7 +775,7 @@ private:
     // 舊的候選留在畫面上會選錯（windows 用 config_gen 叫 TIP 重畫）。只換排列或詞包不打斷：新引擎等組字結束才換上。
     void applySettings() {
         const Settings next = fromConfig(config_);
-        bool touchesComposition = next.profileMode != settings_.profileMode || next.chatPrograms != settings_.chatPrograms;
+        bool touchesComposition = next.profileMode != settings_.profileMode;
         for (const Setter &st : kSetters) touchesComposition |= next.*st.field != settings_.*st.field;
         if (auto *ic = owner_.get(); ic && engine_ && composing_ && touchesComposition) {
             endComposition(ic, isPassword(ic) ? 1 : 0);
@@ -811,18 +808,10 @@ private:
         applyProfile(ic);
     }
 
-    // 聊天／書面（Shell.swift:640-652、windows/host/src/profile.rs:155-175）：取不到程式名稱就是書面。
+    // 聊天／書面：照設定（上游依程式自動挑，Shell.swift:640-652；Linux 拿不到程式名稱，見 ProfileOpt）。
     void applyProfile(fcitx::InputContext *ic) {
-        const std::string &program = ic->program();
-        uint32_t profile = 1;
-        if (settings_.profileMode == static_cast<uint32_t>(ProfileOpt::Chat)) {
-            profile = 0;
-        } else if (settings_.profileMode == static_cast<uint32_t>(ProfileOpt::Auto)) {
-            for (const std::string &chat : settings_.chatPrograms) {
-                if (!program.empty() && program == chat) profile = 0;
-            }
-        }
-        SJ_DEBUG() << "program=" << program << " profile=" << profile;
+        const uint32_t profile = settings_.profileMode == static_cast<uint32_t>(ProfileOpt::Chat) ? 0 : 1;
+        SJ_DEBUG() << "program=" << ic->program() << " profile=" << profile;
         if (profile == profile_) return;
         if (snap([&](auto o) { return shanjie_engine_set_profile(engine_, profile, o); }) != 0) {
             SJ_ERROR() << "set_profile failed";

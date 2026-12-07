@@ -482,13 +482,13 @@ def t12(r, bus, fx, log):
 
 
 def t13(r, bus, fx, log):
-    print("13. 聊天／書面依程式名稱")
-    for program, want in [("discord", 0), ("kate", 1)]:
+    print("13. 聊天／書面不看程式名稱（Linux 的 Wayland 前端給不出名稱），預設書面")
+    for program in ["discord", "kate"]:
         c = fresh(bus, program=program)
         c.type("su3")
         c.key(KEY_ESCAPE)
         found = re.findall(rf"program={program} profile=(\d)", open(log, errors="replace").read())
-        r.check(f"{program} → profile {want}", found[-1:] == [str(want)], str(found))
+        r.check(f"{program} → profile 1（書面）", found[-1:] == ["1"], str(found))
         c.destroy()
 
 
@@ -559,8 +559,9 @@ def settings_tool(r):
     print("   設定程式")
     code, out, err = run_settings("--check")
     r.check("分頁表涵蓋外掛的每個選項", code == 0, out or err)
-    code, out, err = run_settings("--set", "ChatPrograms=discord,slack")
-    r.check("命令列寫清單", code == 0 and "ChatPrograms=discord,slack" in out, err[-200:])
+    code, out, err = run_settings("--set", "ProfileMode=Chat")
+    r.check("命令列寫選項", code == 0 and "ProfileMode=Chat" in out, err[-200:])
+    run_settings("--set", "ProfileMode=Formal")
     code, out, err = run_settings("--set", "Tone3=False")
     r.check("命令列寫開關", code == 0 and "Tone3=False" in out, err[-200:])
     run_settings("--set", "Tone3=True")
@@ -593,7 +594,8 @@ def t16(r, bus, log):
         conf = get_conf(fx)
         r.equal("預設：按鍵習慣", str(conf.get("KeyScheme")), "Microsoft")
         r.equal("預設：醫學詞包關", str(conf.get("PackMedical")), "False")
-        r.equal("預設：聊天程式清單", [str(v) for _k, v in sorted(conf.get("ChatPrograms", {}).items())][:1], ["discord"])
+        r.equal("預設：書面", str(conf.get("ProfileMode")), "Formal")
+        r.check("沒有聊天程式清單", "ChatPrograms" not in conf, str(sorted(conf)))
         desc = fx.controller.GetConfig(CONF_URI)[1]
         labels = {str(o[0]): str(o[2]) for d in desc for o in d[1]}
         r.equal("選項標籤", labels.get("Rerank"), "語意校正")
@@ -641,20 +643,14 @@ def t16(r, bus, log):
         ms = re.findall(r"engine rebuilt in (\d+) ms", open(log, errors="replace").read())
         print(f"     重建花了 {ms[-1]} ms")
 
-        set_conf(fx, ProfileMode="Formal")
-        d = fresh(bus, program="discord")
+        set_conf(fx, ProfileMode="Chat")
+        d = fresh(bus, program="kate")
         d.type("su3")
         d.key(KEY_ESCAPE)
-        found = re.findall(r"program=discord profile=(\d)", open(log, errors="replace").read())
-        r.equal("一律書面：discord 也是書面", found[-1:], ["1"])
-        d.destroy()
-        set_conf(fx, ProfileMode="Auto", ChatPrograms=["kate"])
-        k = fresh(bus, program="kate")
-        k.type("su3")
-        k.key(KEY_ESCAPE)
         found = re.findall(r"program=kate profile=(\d)", open(log, errors="replace").read())
-        r.equal("自訂聊天程式清單：kate 變聊天", found[-1:], ["0"])
-        k.destroy()
+        r.equal("選聊天：任何程式都是聊天", found[-1:], ["0"])
+        d.destroy()
+        set_conf(fx, ProfileMode="Formal")
         c.destroy()
         settings_tool(r)
     finally:

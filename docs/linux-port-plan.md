@@ -147,12 +147,14 @@
 
 ### 1.7 聊天／書面情境
 
-兩邊規則相同（`Shell.swift:640-652`、`windows/host/src/profile.rs:155-175`）：
+上游兩邊依前景程式自動挑（`Shell.swift:640-652`、`windows/host/src/profile.rs:155-175`）：聊天程式清單裡的用 chat（0），其他用 formal（1）。
 
-- 內建聊天程式清單用 chat（0），其他程式一律用 formal（1）。
-- Linux 的程式名稱用 `ic->program()`。取不到就用 formal，跟上游「沒有 bundle 就是 formal」一樣。
-- 換擁有者時重新決定，值有變才呼叫 `set_profile`。
-- Linux 的聊天程式清單初版：`discord`、`telegram-desktop`、`signal-desktop`、`slack`、`element-desktop`。實際的程式名稱要在 4.5 用 log 確認（只記程式名稱，不記輸入內容），對不上就修正。
+Linux 做不到：
+
+- 2026-12-07 在 KDE Wayland 上用 `Controller1.DebugInfo` 查，Wayland 前端的 IC `program` 是空的（`program: frontend:wayland` 後面沒有名稱），自動挑一律落到書面。
+- 沒查過 X11／XIM 的程式；那邊也許拿得到名稱，但同一台機器上多數程式走 Wayland。
+
+所以改成只讓使用者選一種：設定 `ProfileMode`（書面／聊天），預設書面，跟上游「取不到程式就是 formal」一樣。沒有聊天程式清單。
 
 ### 1.8 背景工作：語意校正與聯想列
 
@@ -248,7 +250,7 @@ DBus 測試項目：
 10. 語意校正：先用 `cli` 或核心測試找出一句會被重排的句子。(a) 打完之後等一下，會收到第二次 preedit，而且內容不同；(b) 打完立刻按 Enter：Enter 有在等，但不超過約 100 ms；工作在等待時間內跑完時，送出的是重排之後的句子。實測 Steam Deck 上這句（5 個字）校正一次要 96–104 ms、10 個字 188 ms，所以打完**立刻**按 Enter 通常送出的是 n-gram 的結果，這跟上游的 100 ms 上限一致，沒有改。
 11. 聯想列：打完一個詞後收到聯想列，第一格標 ⇥。
 12. 英文段開著、沒有候選字時，aux 區顯示「空白：英文斷開」。
-13. `program` 設成 `discord` 和 `kate` 各打一次，log 裡的 profile 分別是 0 和 1。
+13. `program` 設成 `discord` 和 `kate` 各打一次，log 裡的 profile 都是 1（書面，不看程式名稱，見 §1.7）。
 14. 卸載測試：在載入途中、以及打字中有背景工作正在跑時，各結束 fcitx5 一次。用 ASan 和 TSan 各編一次外掛跑這兩個情境，不能有洩漏或資料競爭的報告。
 15. 點組字區（`InvokeAction`）送出剛好一次；用 Ctrl+Alt+P 在組字途中關掉或打開內嵌組字後失去焦點，送出剛好一次（審查後加的回歸測試；修正前的外掛兩項都送兩次）。
 
@@ -268,10 +270,10 @@ DBus 測試項目：
 
 實作結果：
 
-- 29 個選項（`linux/addon/src/shanjie.cpp` 的 `ShanjieConfig`），預設值照 Windows，醫學詞包照 macOS 預設關。存在 Fcitx5 的 `conf/shanjie.conf`；Fcitx5 自己的設定視窗與 `linux/settings/fcitx5-shanjie-settings` 改的是同一份。
-- 還沒實作的功能（Shift 單按切換、中英自動補空白、瀏覽器第一個音節、每個程式各自的情境）不放進設定。
+- 28 個選項（`linux/addon/src/shanjie.cpp` 的 `ShanjieConfig`），預設值照 Windows，醫學詞包照 macOS 預設關。存在 Fcitx5 的 `conf/shanjie.conf`；Fcitx5 自己的設定視窗與 `linux/settings/fcitx5-shanjie-settings` 改的是同一份。
+- 還沒實作或 Linux 上做不到的功能（Shift 單按切換、中英自動補空白、瀏覽器第一個音節、依程式自動挑聊天／書面，見 §1.7）不放進設定。
 - 建引擎的執行緒同一時間只有一條。建好時比對建的途中設定有沒有再變：排列或詞包變了就再建一次，其他設定直接補送。
-- 驗證（第 4 步測試的第 16 項）：讀寫設定、關直排變橫排、組字中開醫學詞包（新引擎建好但組字結束才換上，組字不中斷）、一律書面與自訂聊天程式清單、存檔後重啟還在、設定程式的命令列與視窗自我測試（broadway 後端）。換詞包的重建實測約 820 ms（全新載入約 3.9 秒）。TSan、ASan 下沒有報告。
+- 驗證（第 4 步測試的第 16 項）：讀寫設定、關直排變橫排、組字中開醫學詞包（新引擎建好但組字結束才換上，組字不中斷）、聊天／書面二選一、存檔後重啟還在、設定程式的命令列與視窗自我測試（broadway 後端）。換詞包的重建實測約 820 ms（全新載入約 3.9 秒）。TSan、ASan 下沒有報告。
 - 沒驗證：設定程式的版面。broadway 後端在沒有瀏覽器連上時不畫圖，截不到畫面，要靠手動看。
 
 ### 第 7 步：CI 建 flatpak
