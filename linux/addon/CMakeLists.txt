@@ -40,5 +40,8 @@ endif()
 
 install(TARGETS shanjie DESTINATION "${CMAKE_INSTALL_LIBDIR}/fcitx5")
 install(DIRECTORY "${SHANJIE_STAGE}/share/fcitx5-shanjie/" DESTINATION "${SHANJIE_DATADIR}")
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../settings/fcitx5-shanjie-settings" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../settings/org.fcitx.Fcitx5.Addon.Shanjie.Settings.desktop"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
 install(FILES data/shanjie-addon.conf RENAME shanjie.conf DESTINATION "${CMAKE_INSTALL_DATADIR}/fcitx5/addon")
 install(FILES data/shanjie-im.conf RENAME shanjie.conf DESTINATION "${CMAKE_INSTALL_DATADIR}/fcitx5/inputmethod")

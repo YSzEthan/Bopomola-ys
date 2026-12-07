@@ -27,6 +27,7 @@ sed "s|^Library=.*|Library=$PREFIX/lib/fcitx5/shanjie|" "$LINUX/addon/data/shanj
 cp "$LINUX/addon/data/shanjie-im.conf" "$DATA/fcitx5/inputmethod/shanjie.conf"
 
 export FCITX5_LOG="$T/fcitx5.log"
+export XDG_CONFIG_HOME="$CONF"  # 測試程式用來找沙盒裡的 conf/shanjie.conf
 export SHANJIE_FCITX5_CMD="env HOME=$FAKE_HOME flatpak run --nosocket=wayland --nosocket=x11 --nosocket=fallback-x11 \
 --nosocket=inherit-wayland-socket --filesystem=$PREFIX:ro --filesystem=$DATADIR:ro \
 --env=FCITX5_SHANJIE_DATADIR=$DATADIR --command=fcitx5 $APP"

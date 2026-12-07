@@ -17,6 +17,7 @@ DATA="$HOME/.var/app/$APP/data"
 PREFIX="$DATA/fcitx5-shanjie"          # 資料目錄的路徑會編進外掛，所以位置固定
 OUT="$LINUX/build/flatpak-local"
 CONTAINER="${SHANJIE_CONTAINER:-mint-dev}"
+DESKTOP_FILE="$HOME/.local/share/applications/org.fcitx.Fcitx5.Addon.Shanjie.Settings.desktop"
 
 case "$1" in
   build)
@@ -37,12 +38,19 @@ case "$1" in
     cp -r "$LINUX/build/stage/share/fcitx5-shanjie" "$PREFIX/share/"
     sed "s|^Library=.*|Library=$PREFIX/lib/fcitx5/shanjie|" "$LINUX/addon/data/shanjie-addon.conf" > "$DATA/fcitx5/addon/shanjie.conf"
     cp "$LINUX/addon/data/shanjie-im.conf" "$DATA/fcitx5/inputmethod/shanjie.conf"
+    # 設定程式在沙盒外面用主機的 python3 與 GTK 4 執行，經 session bus 連到沙盒裡的 fcitx5。
+    # 用 /usr/bin/python3：PATH 上第一個 python3 不一定有 PyGObject。
+    mkdir -p "$PREFIX/bin" "$HOME/.local/share/applications"
+    cp "$LINUX/settings/fcitx5-shanjie-settings" "$PREFIX/bin/"
+    sed "s|^Exec=.*|Exec=/usr/bin/python3 $PREFIX/bin/fcitx5-shanjie-settings|" \
+      "$LINUX/settings/org.fcitx.Fcitx5.Addon.Shanjie.Settings.desktop" > "$DESKTOP_FILE"
     echo "已安裝到 $PREFIX（$(du -sh "$PREFIX" | cut -f1)）"
+    echo "設定程式：應用程式選單裡的「善解注音設定（非官方移植）」，或 Fcitx5 設定裡輸入法旁的齒輪。"
     echo "接著重新啟動 Fcitx5，再到 Fcitx5 設定把「善解注音（非官方移植）」加進輸入法清單。"
     ;;
   uninstall)
     rm -rf "$PREFIX"
-    rm -f "$DATA/fcitx5/addon/shanjie.conf" "$DATA/fcitx5/inputmethod/shanjie.conf"
+    rm -f "$DATA/fcitx5/addon/shanjie.conf" "$DATA/fcitx5/inputmethod/shanjie.conf" "$DESKTOP_FILE"
     echo "已移除。如果已經加進輸入法清單，請到 Fcitx5 設定移掉，再重新啟動 Fcitx5。"
     ;;
   *)

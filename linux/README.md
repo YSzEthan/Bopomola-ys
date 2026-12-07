@@ -4,7 +4,7 @@
 
 把上游的核心（`core/`，經 `core/include/shanjie.h` 的 C 介面）接到 Fcitx5，做成注音輸入法。設計與每一條行為的依據在 [`docs/linux-port-plan.md`](../docs/linux-port-plan.md)。
 
-目前是最小可用版：可以打注音、選字、送出，語意校正與聯想列在背景算。設定程式、選字學習、單按 Shift 切換等還沒做（計畫 §1.9）。
+可以打注音、選字、送出，語意校正與聯想列在背景算；有設定（Fcitx5 設定視窗裡輸入法旁的齒輪，或獨立的設定程式 `settings/fcitx5-shanjie-settings`）。選字學習、單按 Shift 切換等還沒做（計畫 §1.9）。
 
 ## 目錄
 
@@ -12,6 +12,7 @@
 |---|---|
 | `scripts/stage.sh` | 編核心（`libcore.a`）與 `shanjie-eval`，產生 `.sjlx`、`.sjpi`，整理資料目錄到 `build/stage/` |
 | `addon/` | 外掛本體（`src/shanjie.cpp`）、CMake、兩份 Fcitx5 登記檔 |
+| `settings/` | 設定程式（Python + GTK 4），經 DBus 讀寫外掛的設定 |
 | `tests/smoke.c` | 不經 Fcitx5，直接連 `libcore.a` 打 `su3cl3` + Enter |
 | `tests/run.sh` | 起一個隔離的 fcitx5，經 DBus 送鍵測試（`dbus_test.py`） |
 | `tests/run-flatpak.sh` | 同一套測試，改用主機上 flatpak 版的 Fcitx5 |

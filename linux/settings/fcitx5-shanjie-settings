@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""善解注音（非官方 Linux 移植）的設定程式。與上游無關；問題請回報到這個 fork。
+
+設定存在 fcitx5 行程裡的外掛（conf/shanjie.conf），這裡經 session bus 的 org.fcitx.Fcitx.Controller1
+GetConfig／SetConfig（fcitx://config/inputmethod/shanjie）讀寫，跟 Fcitx5 自己的設定視窗改的是同一份。
+選項的名稱、型別與下拉選單的文字都從外掛讀；這裡只決定分頁與說明文字。
+
+  fcitx5-shanjie-settings               開視窗
+  fcitx5-shanjie-settings --list        列出全部設定
+  fcitx5-shanjie-settings --set KEY=VALUE
+"""
+import argparse
+import sys
+
+import gi
+from gi.repository import Gio, GLib
+
+CONFIG_URI = "fcitx://config/inputmethod/shanjie"
+APP_ID = "org.fcitx.Fcitx5.Addon.Shanjie.Settings"
+WINDOW_TITLE = "善解注音設定（非官方 Linux 移植）"
+
+# 分頁：(id, 標題, 選項)。外掛的每一個選項都要出現在某一頁（--check 會檢查）。
+PAGES = [
+    ("keys", "按鍵", ["KeyScheme", "Layout", "PunctLayout", "HalfPunct"]),
+    ("smart", "智慧輸入與預測", ["Prediction", "Abbreviation", "Rerank", "RerankLevel", "Demote", "Tone3", "CandidateVertical"]),
+    ("english", "中英混打", ["English", "EnglishKeyOrder", "EnglishReversalGuard", "EnglishOverwrite"]),
+    ("packs", "詞包", ["PackACG", "PackQuotes", "PackIT", "PackMeme", "PackBeauty", "PackMedical"]),
+    ("fuzzy", "模糊輸入", ["FuzzyEnEng", "FuzzyZhZ", "FuzzyChC", "FuzzyShS", "FuzzyAdjacent", "FuzzyOneSymbol"]),
+    ("profile", "聊天／書面", ["ProfileMode", "ChatPrograms"]),
+]
+
+# 說明文字。有引號出處的照上游設定程式的原文（windows/settings-ui、macos）。
+HELP = {
+    "KeyScheme": "選字、開候選窗等按鍵的習慣。",
+    "PunctLayout": "微軟注音模式一律採用原廠標點；按鍵習慣切回 Mac 可選擇蘋果或小麥。",
+    "HalfPunct": "按鍵習慣為 Mac 時，常用的 14 個符號鍵直接輸出半形字元。微軟注音一律半形，不受這項影響。",
+    "Prediction": "打字過程中於候選列即時顯示後續詞彙預測。",
+    "Abbreviation": "只打聲母、不打聲調也能從預測列選詞；開著時中英混打不作用。\n範例：ㄇ ㄊ → 明天　｜　ㄇ ㄅ ㄈ → 沒辦法",
+    "Rerank": "依前後文語意重新排序候選詞。",
+    "Demote": "降低不雅或敏感詞彙在預設候選中的排序。",
+    "CandidateVertical": "設定候選字詞列表的排列方向。",
+    "English": "無需切換輸入法即可直接輸入常用英文單字（僅標準排列支援）。",
+    "EnglishKeyOrder": "依實際鍵盤順序辨識英文拼字。",
+    "EnglishOverwrite": "開著時，在已經有注音的位置再按一個鍵，這一串會被當成英文。常打 ok、rust、gta6 這類字的人可以打開。",
+    "PackACG": "擴充作品名稱、角色與 ACG 常用詞彙。",
+    "PackQuotes": "收錄常見影劇、動漫與網路名言句型。",
+    "PackIT": "收錄程式開發、雲端與人工智慧專有名詞。",
+    "PackMeme": "收錄網路社群與實況常見用語。",
+    "PackBeauty": "收錄彩妝、保養品與成分常見詞彙。",
+    "PackMedical": "收錄醫學名詞與藥品名稱。",
+    "FuzzyAdjacent": "打出詞庫沒有的讀音時，改用鍵盤上左右相鄰的鍵來猜；只適用標準鍵盤排列。開著時 go、cp、cup 這類字會被收成中文，不會變英文；要英文就按住 Shift 打，或把這個關掉。",
+    "FuzzyOneSymbol": "打出詞庫沒有的讀音時，把聲母、介音或韻母換一個符號來猜（標準與倚天排列皆適用）。",
+    "ProfileMode": "聊天語氣與書面語氣的候選排序不同。依程式自動：下面清單裡的程式用聊天，其他程式用書面。",
+    "ChatPrograms": "填 Fcitx5 回報的程式名稱，通常是執行檔名（例如 discord）。只在「依程式自動」時有用。",
+}
+
+# 改了要在背景重建詞庫的選項（外掛的 Settings::sameEngine）。
+REBUILD = {"Layout", "PackACG", "PackQuotes", "PackIT", "PackMeme", "PackBeauty", "PackMedical"}
+
+# 某項只在另一項是某個值時有作用：(另一項, 那個值)。
+DEPENDS = {
+    "PunctLayout": ("KeyScheme", "Mac"),
+    "HalfPunct": ("KeyScheme", "Mac"),
+    "RerankLevel": ("Rerank", "True"),
+    "EnglishKeyOrder": ("English", "True"),
+    "EnglishReversalGuard": ("English", "True"),
+    "EnglishOverwrite": ("English", "True"),
+    "ChatPrograms": ("ProfileMode", "Auto"),
+}
+
+ABOUT = (
+    "這是善解注音的<b>非官方 Linux 移植</b>，與上游作者無關；問題請回報到這個 fork，不要去問上游。\n\n"
+    "程式以 Apache-2.0 授權釋出；詞庫與模型的授權與出處在資料目錄的 LICENSES。\n\n"
+    "設定存在 Fcitx5 的 conf/shanjie.conf，改了立刻生效；換鍵盤排列或詞包時，詞庫會在背景重建，"
+    "打完目前這段字後才換上。"
+)
+
+
+class FcitxError(Exception):
+    pass
+
+
+class Fcitx:
+    def __init__(self):
+        try:
+            self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except GLib.Error as error:
+            raise FcitxError(f"連不上 session bus：{error.message}")
+
+    def _call(self, method, parameters, reply_type):
+        try:
+            return self.bus.call_sync("org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1", method,
+                                      parameters, reply_type, Gio.DBusCallFlags.NONE, 5000, None)
+        except GLib.Error as error:
+            message = error.message or ""
+            if "ServiceUnknown" in message or "not provided by any" in message or "NameHasNoOwner" in message:
+                raise FcitxError("Fcitx5 沒有在執行。請先啟動 Fcitx5。")
+            raise FcitxError(f"拿不到善解注音的設定：外掛可能沒有載入，或 Fcitx5 還在用舊版。請重新啟動 Fcitx5 再試。（{message}）")
+
+    def read(self):
+        """回傳 (目前的值, 選項表)。選項表：key → {type, label, default, enum, labels}。"""
+        reply = self._call("GetConfig", GLib.Variant("(s)", (CONFIG_URI,)), GLib.VariantType("(va(sa(sssva{sv})))"))
+        values, description = reply.unpack()
+        if not isinstance(values, dict) or not description:
+            raise FcitxError("外掛沒有提供設定。請確認 Fcitx5 載入的是有設定的新版外掛。")
+        options = {}
+        # 第一個型別是設定本身；其他是它用到的子型別（這裡沒有）。
+        for name, kind, label, default, annotations in description[0][1]:
+            enum = annotations.get("Enum", {})
+            labels = annotations.get("EnumI18n", {})
+            order = sorted(enum, key=int)
+            options[name] = {
+                "type": kind,
+                "label": label,
+                "default": default,
+                "enum": [enum[i] for i in order],
+                "labels": [labels.get(i, enum[i]) for i in order],
+            }
+        return values, options
+
+    def write(self, key, value):
+        """value 是字串，或字串清單（List|String）。"""
+        if isinstance(value, list):
+            inner = GLib.Variant("a{sv}", {str(i): GLib.Variant("s", v) for i, v in enumerate(value)})
+        else:
+            inner = GLib.Variant("s", value)
+        payload = GLib.Variant("a{sv}", {key: inner})
+        self._call("SetConfig", GLib.Variant("(sv)", (CONFIG_URI, payload)), None)
+
+
+def list_value(value):
+    return [value[k] for k in sorted(value, key=int)] if isinstance(value, dict) else []
+
+
+def check_pages(options):
+    """每個選項都在某一頁、每頁列的都是真的選項。回傳錯誤訊息清單。"""
+    listed = [key for _id, _title, keys in PAGES for key in keys]
+    errors = [f"{key} 沒有放進任何分頁" for key in options if key not in listed]
+    errors += [f"分頁裡的 {key} 外掛沒有" for key in listed if key not in options]
+    errors += [f"{key} 在分頁裡出現不只一次" for key in set(listed) if listed.count(key) > 1]
+    return errors
+
+
+def run_command_line(arguments):
+    fcitx = Fcitx()
+    values, options = fcitx.read()
+    if arguments.check:
+        errors = check_pages(options)
+        print("\n".join(errors) or f"分頁表完整：{len(options)} 項")
+        return 1 if errors else 0
+    if arguments.set:
+        key, _, text = arguments.set.partition("=")
+        if key not in options:
+            print(f"沒有 {key} 這一項", file=sys.stderr)
+            return 1
+        kind = options[key]["type"]
+        allowed = ["True", "False"] if kind == "Boolean" else options[key]["enum"] if kind == "Enum" else None
+        # Fcitx5 讀到不認得的值會把這一項重設成預設值，不報錯；所以先在這裡擋。
+        if allowed is not None and text not in allowed:
+            print(f"{key} 只能是 {'、'.join(allowed)}", file=sys.stderr)
+            return 1
+        value = [v for v in text.split(",") if v] if kind.startswith("List") else text
+        fcitx.write(key, value)
+        values, options = fcitx.read()
+    for key, option in options.items():
+        value = values.get(key)
+        shown = ",".join(list_value(value)) if option["type"].startswith("List") else value
+        print(f"{key}={shown}\t{option['label']}")
+    return 0
+
+
+def run_window(arguments):
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    class Row:
+        """一個選項：標題、說明與控制項。"""
+
+        def __init__(self, window, key, option):
+            self.window, self.key, self.option = window, key, option
+            self.updating = False
+            self.box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18, margin_top=10, margin_bottom=10,
+                               margin_start=16, margin_end=16)
+            texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
+            title = Gtk.Label(label=option["label"], xalign=0, wrap=True)
+            title.add_css_class("sj-title")
+            texts.append(title)
+            if key in HELP:
+                help_label = Gtk.Label(label=HELP[key], xalign=0, wrap=True)
+                help_label.add_css_class("dim-label")
+                texts.append(help_label)
+            self.box.append(texts)
+            kind = option["type"]
+            if kind == "Boolean":
+                self.control = Gtk.Switch(valign=Gtk.Align.CENTER)
+                self.control.connect("notify::active", self.on_switch)
+            elif kind == "Enum":
+                self.control = Gtk.DropDown.new_from_strings(option["labels"])
+                self.control.set_valign(Gtk.Align.CENTER)
+                self.control.connect("notify::selected", self.on_dropdown)
+            elif kind == "List|String":
+                self.control = self.build_list()
+                self.box.set_orientation(Gtk.Orientation.VERTICAL)
+            else:
+                self.control = Gtk.Label(label=f"（不支援的型別 {kind}）")
+            self.box.append(self.control)
+
+        def build_list(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            self.list_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+            self.list_box.add_css_class("boxed-list")
+            box.append(self.list_box)
+            adder = Gtk.Box(spacing=6)
+            self.entry = Gtk.Entry(placeholder_text="程式名稱", hexpand=True)
+            self.entry.connect("activate", lambda _e: self.on_add())
+            add = Gtk.Button(label="加入")
+            add.connect("clicked", lambda _b: self.on_add())
+            adder.append(self.entry)
+            adder.append(add)
+            box.append(adder)
+            self.items = []
+            return box
+
+        def show(self, value):
+            self.updating = True
+            kind = self.option["type"]
+            if kind == "Boolean":
+                self.control.set_active(value == "True")
+            elif kind == "Enum" and value in self.option["enum"]:
+                self.control.set_selected(self.option["enum"].index(value))
+            elif kind == "List|String":
+                self.items = list_value(value)
+                while (child := self.list_box.get_first_child()) is not None:
+                    self.list_box.remove(child)
+                for item in self.items:
+                    line = Gtk.Box(spacing=6, margin_start=8, margin_end=4, margin_top=2, margin_bottom=2)
+                    line.append(Gtk.Label(label=item, xalign=0, hexpand=True))
+                    remove = Gtk.Button(icon_name="list-remove-symbolic", tooltip_text="移除")
+                    remove.connect("clicked", lambda _b, name=item: self.on_remove(name))
+                    line.append(remove)
+                    self.list_box.append(line)
+            self.updating = False
+
+        def on_switch(self, switch, _spec):
+            if not self.updating:
+                self.window.write(self, "True" if switch.get_active() else "False")
+
+        def on_dropdown(self, dropdown, _spec):
+            if not self.updating:
+                self.window.write(self, self.option["enum"][dropdown.get_selected()])
+
+        def on_add(self):
+            name = self.entry.get_text().strip()
+            if name and name not in self.items:
+                self.window.write(self, self.items + [name])
+            self.entry.set_text("")
+
+        def on_remove(self, name):
+            self.window.write(self, [item for item in self.items if item != name])
+
+    class Window(Gtk.ApplicationWindow):
+        def __init__(self, application):
+            super().__init__(application=application, title=WINDOW_TITLE)
+            self.set_default_size(900, 640)
+            self.rows = {}
+            self.fcitx = None
+            self.values = {}
+
+            provider = Gtk.CssProvider()
+            provider.load_from_data(b".sj-title { font-weight: bold; } .sj-banner { background: alpha(@error_color, 0.15);"
+                                    b" padding: 8px 16px; } .sj-status { padding: 6px 16px; }")
+            Gtk.StyleContext.add_provider_for_display(self.get_display(), provider,
+                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            header = Gtk.HeaderBar()
+            reload_button = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="重新讀取")
+            reload_button.connect("clicked", lambda _b: self.reload())
+            header.pack_start(reload_button)
+            self.set_titlebar(header)
+
+            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.set_child(outer)
+            self.banner = Gtk.Label(xalign=0, wrap=True, visible=False)
+            self.banner.add_css_class("sj-banner")
+            outer.append(self.banner)
+            body = Gtk.Box(vexpand=True)
+            self.stack = Gtk.Stack(hexpand=True)
+            sidebar = Gtk.StackSidebar(stack=self.stack)
+            sidebar.set_size_request(170, -1)
+            body.append(sidebar)
+            body.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+            body.append(self.stack)
+            outer.append(body)
+            outer.append(Gtk.Separator())
+            self.status = Gtk.Label(xalign=0, wrap=True)
+            self.status.add_css_class("sj-status")
+            outer.append(self.status)
+            self.reload()
+
+        def fail(self, message):
+            self.banner.set_label(message)
+            self.banner.set_visible(True)
+            self.status.set_label("沒有連上 Fcitx5。")
+
+        def reload(self):
+            try:
+                self.fcitx = self.fcitx or Fcitx()
+                self.values, options = self.fcitx.read()
+            except FcitxError as error:
+                self.fail(str(error))
+                return False
+            self.banner.set_visible(False)
+            if not self.rows:
+                self.build_pages(options)
+            for key, row in self.rows.items():
+                row.show(self.values.get(key))
+            self.update_sensitivity()
+            self.status.set_label("已讀取目前的設定。")
+            return True
+
+        def build_pages(self, options):
+            for page_id, title, keys in PAGES:
+                rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, margin_top=12, margin_bottom=12,
+                                   margin_start=12, margin_end=12, valign=Gtk.Align.START)
+                rows.add_css_class("boxed-list")
+                for key in keys:
+                    if key in options:
+                        self.rows[key] = Row(self, key, options[key])
+                        rows.append(self.rows[key].box)
+                scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+                scroller.set_child(rows)
+                self.stack.add_titled(scroller, page_id, title)
+            about = Gtk.Label(xalign=0, yalign=0, wrap=True, use_markup=True, margin_top=18, margin_start=18,
+                              margin_end=18)
+            about.set_markup(ABOUT)
+            self.stack.add_titled(about, "about", "關於")
+
+        def update_sensitivity(self):
+            for key, (other, wanted) in DEPENDS.items():
+                if key in self.rows:
+                    self.rows[key].box.set_sensitive(self.values.get(other) == wanted)
+
+        def write(self, row, value):
+            try:
+                self.fcitx.write(row.key, value)
+                self.values, _options = self.fcitx.read()
+            except FcitxError as error:
+                self.fail(str(error))
+                return
+            row.show(self.values.get(row.key))
+            self.update_sensitivity()
+            if row.key in REBUILD:
+                self.status.set_label(f"「{row.option['label']}」已套用。詞庫在背景重建，打完目前這段字後換上。")
+            else:
+                self.status.set_label(f"「{row.option['label']}」已套用。")
+
+    class Application(Gtk.Application):
+        def __init__(self):
+            flags = Gio.ApplicationFlags.NON_UNIQUE if arguments.self_test else Gio.ApplicationFlags.FLAGS_NONE
+            super().__init__(application_id=APP_ID, flags=flags)
+            self.exit_code = 0
+
+        def do_activate(self):
+            window = self.props.active_window or Window(self)
+            window.present()
+            if arguments.self_test:
+                GLib.timeout_add(600, self.finish_self_test, window)
+
+        def finish_self_test(self, window):
+            """不需要人看的檢查：連得上、每個選項都有一列、改一項會寫回去。"""
+            ok = bool(window.rows) and not window.banner.get_visible()
+            total = len(window.fcitx.read()[1]) if ok else 0
+            print(f"視窗建立：{len(window.rows)} 列，外掛 {total} 項，分頁 {len(PAGES) + 1} 頁")
+            ok = ok and len(window.rows) == total
+            if ok:
+                row = window.rows["CandidateVertical"]
+                before = window.values.get("CandidateVertical")
+                row.control.set_active(before != "True")  # 像使用者按開關一樣
+                after = window.fcitx.read()[0].get("CandidateVertical")
+                print(f"按直排開關：{before} → {after}")
+                ok = after != before
+                row.control.set_active(before == "True")
+            print("結果：" + ("PASS" if ok else "FAIL"))
+            self.exit_code = 0 if ok else 1
+            self.quit()
+            return False
+
+    application = Application()
+    application.run(None)
+    return application.exit_code
+
+
+def main():
+    parser = argparse.ArgumentParser(description=WINDOW_TITLE)
+    parser.add_argument("--list", action="store_true", help="列出全部設定與目前的值")
+    parser.add_argument("--set", metavar="KEY=VALUE", help="寫一項（清單用逗號分隔）")
+    parser.add_argument("--check", action="store_true", help="檢查分頁表有沒有漏掉外掛的選項")
+    parser.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
+    arguments = parser.parse_args()
+    if arguments.list or arguments.set or arguments.check:
+        try:
+            return run_command_line(arguments)
+        except FcitxError as error:
+            print(str(error), file=sys.stderr)
+            return 1
+    return run_window(arguments)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -266,6 +266,14 @@ DBus 測試項目：
 - 改設定時，只送有變動的 setter（`engine.rs:822`）。
 - 換詞包或換鍵盤配置時，用 `share` 加 `new_shared` 重建引擎，等組字結束才換上。
 
+實作結果：
+
+- 29 個選項（`linux/addon/src/shanjie.cpp` 的 `ShanjieConfig`），預設值照 Windows，醫學詞包照 macOS 預設關。存在 Fcitx5 的 `conf/shanjie.conf`；Fcitx5 自己的設定視窗與 `linux/settings/fcitx5-shanjie-settings` 改的是同一份。
+- 還沒實作的功能（Shift 單按切換、中英自動補空白、瀏覽器第一個音節、每個程式各自的情境）不放進設定。
+- 建引擎的執行緒同一時間只有一條。建好時比對建的途中設定有沒有再變：排列或詞包變了就再建一次，其他設定直接補送。
+- 驗證（第 4 步測試的第 16 項）：讀寫設定、關直排變橫排、組字中開醫學詞包（新引擎建好但組字結束才換上，組字不中斷）、一律書面與自訂聊天程式清單、存檔後重啟還在、設定程式的命令列與視窗自我測試（broadway 後端）。換詞包的重建實測約 820 ms（全新載入約 3.9 秒）。TSan、ASan 下沒有報告。
+- 沒驗證：設定程式的版面。broadway 後端在沒有瀏覽器連上時不畫圖，截不到畫面，要靠手動看。
+
 ### 第 7 步：CI 建 flatpak
 
 - 新增 `.github/workflows/linux.yml`。

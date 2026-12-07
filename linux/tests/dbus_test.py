@@ -7,6 +7,7 @@
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -512,7 +513,175 @@ def t14(r, bus, log):
     r.check("log 裡沒有 crash", "Segmentation fault" not in text and "Aborted" not in text and "terminate called" not in text)
 
 
+CONF_URI = "fcitx://config/inputmethod/" + IM
+MEDICAL_KEYS, MEDICAL_WORD = "au04nj4xu4286aj3", "面速力達母"  # 只有醫學詞包有的詞
+
+
+def get_conf(fx):
+    value, _desc = fx.controller.GetConfig(CONF_URI)
+    return value
+
+
+def set_conf(fx, **values):
+    payload = {}
+    for k, v in values.items():
+        if isinstance(v, bool):
+            v = "True" if v else "False"
+        if isinstance(v, list):
+            v = dbus.Dictionary({str(i): x for i, x in enumerate(v)}, signature="sv")
+        payload[k] = v
+    fx.controller.SetConfig(CONF_URI, dbus.Dictionary(payload, signature="sv"))
+
+
+def log_count(log, text):
+    return open(log, errors="replace").read().count(text)
+
+
+def wait_log(log, text, count, timeout=60.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if log_count(log, text) >= count:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "settings", "fcitx5-shanjie-settings")
+
+
+def run_settings(*args, env=None):
+    p = subprocess.run([sys.executable, SETTINGS, *args], capture_output=True, text=True, timeout=60,
+                       env={**os.environ, **(env or {})})
+    return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+
+def settings_tool(r):
+    print("   設定程式")
+    code, out, err = run_settings("--check")
+    r.check("分頁表涵蓋外掛的每個選項", code == 0, out or err)
+    code, out, err = run_settings("--set", "ChatPrograms=discord,slack")
+    r.check("命令列寫清單", code == 0 and "ChatPrograms=discord,slack" in out, err[-200:])
+    code, out, err = run_settings("--set", "Tone3=False")
+    r.check("命令列寫開關", code == 0 and "Tone3=False" in out, err[-200:])
+    run_settings("--set", "Tone3=True")
+    code, _out, err = run_settings("--set", "Prediction=false")
+    r.check("命令列擋下不認得的值", code == 1 and "True" in err, err[-200:])
+    if not shutil.which("gtk4-broadwayd"):
+        print("     （沒有 gtk4-broadwayd，不測視窗）")
+        return
+    display = ":7"
+    broadway = subprocess.Popen(["gtk4-broadwayd", display], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.5)
+    try:
+        code, out, err = run_settings("--self-test",
+                                      env={"GDK_BACKEND": "broadway", "BROADWAY_DISPLAY": display, "GSK_RENDERER": "cairo"})
+        print("     " + out.replace("\n", "\n     "))
+        r.check("視窗建得起來、每個選項一列、開關會寫回去", code == 0, err[-300:])
+    finally:
+        broadway.terminate()
+
+
+def t16(r, bus, log):
+    """設定：讀寫、立即生效、重建引擎、存檔後重啟還在。"""
+    global CONTROLLER
+    print("16. 設定")
+    fx = Fcitx(bus, log)
+    CONTROLLER = fx.controller
+    try:
+        c = fresh(bus)
+        wait_loaded(c)
+        conf = get_conf(fx)
+        r.equal("預設：按鍵習慣", str(conf.get("KeyScheme")), "Microsoft")
+        r.equal("預設：醫學詞包關", str(conf.get("PackMedical")), "False")
+        r.equal("預設：聊天程式清單", [str(v) for _k, v in sorted(conf.get("ChatPrograms", {}).items())][:1], ["discord"])
+        desc = fx.controller.GetConfig(CONF_URI)[1]
+        labels = {str(o[0]): str(o[2]) for d in desc for o in d[1]}
+        r.equal("選項標籤", labels.get("Rerank"), "語意校正")
+
+        set_conf(fx, CandidateVertical=False)
+        c.type("su3")
+        c.key(KEY_DOWN)
+        r.equal("關掉直排：候選窗橫排", c.layout, 2)  # CandidateLayoutHint::Horizontal
+        c.key(KEY_ESCAPE)
+        c.key(KEY_ESCAPE)
+        set_conf(fx, CandidateVertical=True)
+        c.type("su3")
+        c.key(KEY_DOWN)
+        r.equal("打開直排：候選窗直排", c.layout, 1)
+        c.key(KEY_ESCAPE)
+        c.key(KEY_ESCAPE)
+
+        c.type(MEDICAL_KEYS)
+        r.check("醫學詞包關著：打不出", c.preedit != MEDICAL_WORD, c.preedit)
+        c.key(KEY_ESCAPE)
+        c.type("su3")  # 組字中改詞包：新引擎要等組字結束才換上
+        built = log_count(log, "engine rebuilt in")
+        swapped = log_count(log, "engine swapped")
+        set_conf(fx, PackMedical=True)
+        r.check("背景重建完成", wait_log(log, "engine rebuilt in", built + 1), "")
+        c.settle(0.2)
+        r.equal("組字中還沒換引擎", log_count(log, "engine swapped"), swapped)
+        r.equal("組字沒被打斷", c.preedit, "你")
+        c.key(KEY_RETURN)
+        r.equal("照常送出", c.commits[-1:], ["你"])
+        c.type(MEDICAL_KEYS)
+        r.equal("組字結束後換上新引擎", log_count(log, "engine swapped"), swapped + 1)
+        r.equal("醫學詞包開著：打得出", c.preedit, MEDICAL_WORD)
+        c.key(KEY_ESCAPE)
+        c.key(KEY_ESCAPE)
+
+        c.type("su3")
+        c.settle(0.5)
+        r.check("組字中有聯想列", c.texts() != [], str(c.texts()[:3]))
+        set_conf(fx, Prediction=False)  # 組字中改設定：先送出畫面上的字
+        c.settle(0.2)
+        r.equal("組字中改設定先送出", c.commits[-1:], ["你"])
+        r.equal("候選與組字清掉", (c.preedit, c.texts()), ("", []))
+        set_conf(fx, Prediction=True)
+        ms = re.findall(r"engine rebuilt in (\d+) ms", open(log, errors="replace").read())
+        print(f"     重建花了 {ms[-1]} ms")
+
+        set_conf(fx, ProfileMode="Formal")
+        d = fresh(bus, program="discord")
+        d.type("su3")
+        d.key(KEY_ESCAPE)
+        found = re.findall(r"program=discord profile=(\d)", open(log, errors="replace").read())
+        r.equal("一律書面：discord 也是書面", found[-1:], ["1"])
+        d.destroy()
+        set_conf(fx, ProfileMode="Auto", ChatPrograms=["kate"])
+        k = fresh(bus, program="kate")
+        k.type("su3")
+        k.key(KEY_ESCAPE)
+        found = re.findall(r"program=kate profile=(\d)", open(log, errors="replace").read())
+        r.equal("自訂聊天程式清單：kate 變聊天", found[-1:], ["0"])
+        k.destroy()
+        c.destroy()
+        settings_tool(r)
+    finally:
+        r.equal("結束碼", fx.stop(), 0)
+
+    conf_file = os.path.join(os.environ["XDG_CONFIG_HOME"], "fcitx5", "conf", "shanjie.conf")
+    text = open(conf_file).read() if os.path.exists(conf_file) else ""
+    r.check("存進 conf/shanjie.conf", "PackMedical=True" in text, conf_file)
+
+    fx = Fcitx(bus, log)
+    CONTROLLER = fx.controller
+    try:
+        c = fresh(bus)
+        wait_loaded(c)
+        r.equal("重啟後設定還在", str(get_conf(fx).get("PackMedical")), "True")
+        c.type(MEDICAL_KEYS)
+        r.equal("重啟後醫學詞包開著", c.preedit, MEDICAL_WORD)
+        c.key(KEY_ESCAPE)
+        c.destroy()
+    finally:
+        r.equal("結束碼", fx.stop(), 0)
+
+
 TESTS = {"1": t1, "2": t2, "3": t3, "4": t4, "5": t5, "6": t6, "7": t7, "8": t8, "9": t9, "10": t10, "11": t11, "12": t12, "13": t13, "15": t15}
+
+
+STANDALONE = {"14": t14, "16": t16}  # 自己起停 fcitx5 的測試
 
 
 def main():
@@ -520,23 +689,23 @@ def main():
     bus = dbus.SessionBus()
     log = os.environ["FCITX5_LOG"]
     open(log, "w").close()
-    wanted = sys.argv[1:] or list(TESTS)
+    wanted = sys.argv[1:] or list(TESTS) + ["16"]  # 14 要載入四次，預設不跑
     r = Report()
-    if wanted == ["14"]:
-        t14(r, bus, log)
-        print(f"\n{r.total - r.failed}/{r.total} 通過")
-        return 1 if r.failed else 0
     global CONTROLLER
-    fx = Fcitx(bus, log)
-    CONTROLLER = fx.controller
-    try:
-        if "1" not in wanted:
-            t1(Report(), bus, fx, log)
-        for k in wanted:
-            TESTS[k](r, bus, fx, log)
-    finally:
-        rc = fx.stop()
-        print(f"fcitx5 結束碼 {rc}")
+    regular = [k for k in wanted if k in TESTS]
+    if regular:
+        fx = Fcitx(bus, log)
+        CONTROLLER = fx.controller
+        try:
+            if "1" not in regular:
+                t1(Report(), bus, fx, log)
+            for k in regular:
+                TESTS[k](r, bus, fx, log)
+        finally:
+            print(f"fcitx5 結束碼 {fx.stop()}")
+    for k in wanted:
+        if k in STANDALONE:
+            STANDALONE[k](r, bus, log)
     print(f"\n{r.total - r.failed}/{r.total} 通過")
     return 1 if r.failed else 0
 
