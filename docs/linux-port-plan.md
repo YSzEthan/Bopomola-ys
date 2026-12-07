@@ -75,7 +75,7 @@
 | `first + count < total` | `hasNext` |
 | `candidate_vertical == 1` 或 `2` | `CandidateLayoutHint::Vertical` |
 | 滑鼠點選 | `shanjie_engine_pick(index)` |
-| 介面上的上一頁、下一頁 | 先記下來，回到外掛自己的流程後才呼叫 `shanjie_engine_page(±1)`。不能在 Fcitx5 還在用那份清單時就把它換掉，這跟 vanguard 一樣 |
+| 介面上的上一頁、下一頁 | `prev()`、`next()` 只呼叫 `dispatcher.schedule`；排進去的 lambda 在主執行緒呼叫 `shanjie_engine_page(±1)`，再重畫擁有者 IC。不能在 Fcitx5 還在用那份清單時就把它換掉（vanguard 用定時器做同一件事） |
 
 ### 1.4 送字（commit）
 
@@ -85,12 +85,16 @@
 
 ### 1.5 重設與焦點
 
+只有一個引擎，外掛記住目前的**擁有者**：最後一個送鍵進來的輸入情境（IC），用 `TrackableObjectReference` 存。
+
 | 事件 | 做法 |
 |---|---|
-| 切換輸入法（`InputContextSwitchInputMethod`） | `shanjie_engine_reset` mode 0：送出畫面上的字 |
-| 失去焦點 | mode 1：清掉、不送出（理由見下） |
-| `reset` | mode 1，跟 vanguard 一樣 |
-| 按鍵來自另一個輸入情境（IC） | 先 mode 1，再處理這個鍵。跟 Windows 換 owner 一樣（`windows/host/src/engine.rs:1706`） |
+| 切換輸入法（`InputContextSwitchInputMethod`） | 只有事件的 IC 是擁有者才處理：`shanjie_engine_reset` mode 0，送出畫面上的字 |
+| 失去焦點 | 只有擁有者才處理：mode 1，清掉、不送出（理由見下） |
+| `reset` | 只有擁有者才處理：mode 1，跟 vanguard 一樣 |
+| 按鍵來自另一個 IC | 換擁有者：先 mode 1，對語意校正的槽呼叫 `discard`（§1.7），再處理這個鍵。跟 Windows 換 owner 一樣（`windows/host/src/engine.rs:1706`） |
+
+前三種事件不檢查擁有者的話，別的 IC 的事件會用 mode 0 把字送進錯的 IC，或把擁有者的組字清掉。
 
 失去焦點時用 mode 1，依據是 vanguard 遇過重複送字：推測是 Fcitx5 自己會把客戶端的組字送出去。**這點沒有驗證過**，要在第 4 步手動試用時，分別在 Wayland 和 XIM 的程式各測一次。
 
@@ -102,9 +106,12 @@
   3. `shanjie_engine_load_tinylm`
   4. `shanjie_engine_load_colloquial`
   5. 一連串設定
+  6. 暖機：照 `windows/host/src/engine.rs:1214` 的 `WARM_KEYS` 送一段按鍵，丟掉期間產生的 job，最後 reset mode 1（`warm_with`）
 - 順序和檔名照 `windows/host/src/engine.rs:1174`。
-- 載入完成後，把整個 handle 交給主執行緒，背景執行緒之後不再碰它。這是 `shanjie.h` 開頭允許的做法。
+- 執行緒的依據：`shanjie.h:9-11` 明列可以在別的執行緒做的只有 `new*` 和 `load_*`；setter 和暖機不在裡面。能在載入執行緒做，靠的是同一條規則的前提：**同一時間只有一條執行緒碰這個 handle**。Windows 也是在載入執行緒呼叫 setter。
+- 交接：載入執行緒做完後，用 `dispatcher.schedule` 把 handle 交給主執行緒；交出後載入執行緒就不再碰它。
 - 載入完成前，所有鍵都放行。
+- 載入途中外掛被卸載：解構時 join 載入執行緒；引擎已經載好但還沒交出的話，就地 `shanjie_engine_free`，不漏放。
 - 設定值照上游 Windows 版的預設（`windows/proto/src/settings.rs:176`）。下表「核心預設」欄有值的項目，跟核心自己的預設不同：
 
 | setter | 值 | 核心預設 |
@@ -130,29 +137,34 @@
 
 ### 1.7 語意校正（rerank）
 
-只用一條常駐的工作執行緒，加兩個由同一把 mutex 保護的槽：
+一條常駐的工作執行緒，加一組由同一把 mutex 保護的狀態，照 Windows 的 `Slots`（`windows/host/src/rerank.rs:20-80`）：
 
-```
-主執行緒                                工作執行緒
-key/pick 之後 rerank_take → 放進 todo 槽
-（舊的 job 直接 shanjie_rerank_free）  → 從 todo 槽取 job，shanjie_rerank_run
-                                         放進 done 槽（舊的 free），notify
-                                         dispatcher.schedule(空 lambda)
-空 lambda 在主執行緒執行：
-  從 done 槽取 job → rerank_apply
-  回 0 就重畫，回 5 什麼都不做 → free
-```
+| 欄位 | 意思 |
+|---|---|
+| `token` | 目前想要的 job 的編號（u64） |
+| `queued` | 等著跑的 job |
+| `running` | 工作執行緒正在跑的那份的編號，沒有就是空 |
+| `done` | 跑完、還沒套用的 job |
 
-- **lambda 不帶 job**：`EventDispatcher::schedule` 收的是 `std::function`，必須可以複製，所以 job 一律放在槽裡。lambda 沒有被執行到也不會漏掉 job，因為下一個 job 會把它蓋掉並釋放。
-- 一個 job 是不是過期，全部交給 `rerank_apply` 判斷，外掛不自己比對。
-- **Enter 之前**（候選窗沒開時），在 condition variable 上最多等 100 ms，等這段組字的 job 進到 done 槽，就地套用，再把 Enter 交給核心。跟 Windows 的 `ENTER_WAIT` 一樣（`windows/host/src/engine.rs:266`、`1693`）。
+| 操作 | 誰呼叫 | 做什麼 |
+|---|---|---|
+| `put(job)` | 主執行緒，key 或 pick 之後 `rerank_take` 拿到 job 時 | free `queued` 和 `done` 裡的舊 job，`token` 加一，放進 `queued`，喚醒工作執行緒。正在跑的那份從此不需要了 |
+| `start` | 工作執行緒 | 取出 `queued`，`running = token` |
+| `finish(t, job)` | 工作執行緒，`shanjie_rerank_run` 回來後 | `running` 清空；`t == token` 才放進 `done` 並 `dispatcher.schedule`（空 lambda），否則自己 free；notify 條件變數 |
+| `discard` | 主執行緒，換擁有者或換引擎（第 6 步的 `new_shared`）時 | free `queued` 和 `done`，`token` 加一 |
+| `in_flight` | 主執行緒 | `queued` 不是空的，或 `running == token` |
+
+- **lambda 不帶 job**：`EventDispatcher::schedule` 收的是 `std::function`，必須可以複製，所以 job 一律放在槽裡。lambda 在主執行緒取出 `done`：擁有者的 IC 已經不在了就只 free；還在就 `rerank_apply`，回 0 重畫擁有者 IC，回 5 不做事，最後 free。
+- **舊 job 靠 `token` 擋，不靠 `rerank_apply`**：`shanjie.h` 沒有保證 apply 會拒絕另一個引擎做出來的 job，所以換引擎或換擁有者時一定要 `discard`。同一個引擎上舊組字的 job，apply 會回 5（`shanjie.h:647-652`）。
+- **Enter 之前**（候選窗沒開時）：只有 `in_flight` 才等，在條件變數上最多等 100 ms，等到 `done` 有東西就當場套用，再把 Enter 交給核心。沒有 job 在跑就完全不等。這跟 Windows 的 `ENTER_WAIT` 一樣（`windows/host/src/engine.rs:266`、`1635`、`1693`）。
+- `rerank_run` 不借用引擎（`shanjie.h:642-645`），所以 `queued` 裡的 job 晚一點才跑也沒有記憶體上的風險，最多只是結果過期。
 - **結束順序**：
-  1. 設停止旗標，喚醒工作執行緒，join
+  1. 設停止旗標，喚醒工作執行緒；它手上如果有 job，自己 free；join
   2. `dispatcher.detach()`
-  3. 釋放兩個槽裡剩下的 job
+  3. free `queued` 和 `done` 裡剩下的 job
   4. `shanjie_engine_free`
 - `EventDispatcher` 的 API 照 fcitx5 5.1.7 的 `fcitx-utils/eventdispatcher.h`：`attach` 和 `detach` 必須在主執行緒呼叫，`schedule` 可以在任何執行緒呼叫。
-- 聯想列維持同步計算（`set_pred_async 0`，核心預設）。
+- 聯想列維持同步計算（`set_pred_async 0`，核心預設）。**這一點刻意跟 Windows 不同**（Windows 是 1，`windows/host/src/engine.rs:809`）：放到背景要再加一組 `pred_take`、`pred_run`、`pred_apply`。最小可用版先用同步，量過按鍵延遲再決定要不要改。
 
 ### 1.8 先不做
 
@@ -199,7 +211,7 @@ linux/
 |---|---|---|
 | 4.1 | 在 mint-dev 裝 Rust，用 `stage.sh` 編 `libcore.a` | 寫一支小 C 程式連結它：建引擎、送 `su3cl3`、按 Enter，`commit` 是預期的字 |
 | 4.2 | 編外掛 | `objdump -T` 列出需要的最高 GLIBC 版本，跟 flatpak runtime 的 glibc 比對 |
-| 4.3 | 在 mint-dev 的私有 DBus 跑 Fcitx5 | log 裡外掛有載入；DBus 測試全部通過（見下面清單） |
+| 4.3 | 在 mint-dev 的私有 DBus 跑 Fcitx5 | log 裡外掛有載入；記下背景載入加暖機的時間；DBus 測試全部通過（見下面清單） |
 | 4.4 | 在 flatpak 5.1.25 的沙盒跑同一套測試 | `run-flatpak.sh` 換掉 HOME，不碰真正的設定 |
 | 4.5 | 手動試用 | 用 `flatpak-local install` 裝好，請使用者重開 Fcitx5（Deck 上 `CanRestart` 是 false），在 Kate 和終端機打字，Wayland 和 XIM 的程式各測一次失去焦點 |
 
@@ -213,6 +225,7 @@ DBus 測試的項目：
 - Esc 清掉組字
 - `Reset` 不送字
 - 第二個 IC 打字時，第一個 IC 的組字被清掉、沒有送出
+- 非擁有者 IC 的 FocusOut、`Reset`，不影響擁有者的組字
 - Alt+字母 被放行
 - FocusOut 不會重複送字
 - 切換輸入法時剛好送一次
