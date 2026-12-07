@@ -143,6 +143,15 @@ jobs:
             ! ldd /app/addons/Shanjie/lib/fcitx5/shanjie.so | grep "not found"'
           SHANJIE_FLATPAK_EXTENSION=1 linux/tests/run-flatpak.sh 1 2 9 17 19
 
+      # 失敗時把 fcitx5 的 log 印出來（不上傳成 artifact：log 只有幾 KB，印在這裡就夠）。
+      - name: Show the fcitx5 logs on failure
+        if: failure()
+        run: |
+          for f in linux/build/sandbox/fcitx5.log linux/build/flatpak-test/fcitx5.log; do
+            [ -f "$f" ] && { echo "==== $f"; tail -80 "$f"; }
+          done
+          true
+
       - name: List what was made
         if: steps.changes.outputs.package == 'true'
         run: ls -lh linux/build/dist/*.deb linux/build/dist/*.flatpak

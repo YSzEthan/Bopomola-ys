@@ -42,7 +42,7 @@ export XDG_DATA_HOME="$DATA"    # 與選字記憶檔
 export SHANJIE_FCITX5_CMD="env HOME=$FAKE_HOME flatpak run --nosocket=wayland --nosocket=x11 --nosocket=fallback-x11 \
 --nosocket=inherit-wayland-socket $MOUNTS --command=fcitx5 $APP"
 unset DISPLAY WAYLAND_DISPLAY
-echo "受測：flatpak $APP $(flatpak list --app --columns=application,version | awk -v a=$APP '$1==a{print $2}')，外掛 ${SHANJIE_FLATPAK_EXTENSION:+擴充 org.fcitx.Fcitx5.Addon.Shanjie}${SHANJIE_FLATPAK_EXTENSION:-$PREFIX/lib/fcitx5/shanjie.so}"
+echo "受測：flatpak $APP $(flatpak list --app --columns=application,version | awk -v a=$APP '$1==a{print $2}')，外掛 $([ -n "$SHANJIE_FLATPAK_EXTENSION" ] && echo "擴充 org.fcitx.Fcitx5.Addon.Shanjie" || echo "$PREFIX/lib/fcitx5/shanjie.so")"
 STATUS=0
 dbus-run-session -- /usr/bin/python3 "$LINUX/tests/dbus_test.py" "$@" || STATUS=1
 echo "fcitx5 log：$FCITX5_LOG"
