@@ -254,15 +254,9 @@ private:
         }                                                                                      \
     }
 
-enum class KeySchemeOpt { Microsoft, Mac };
-FCITX_CONFIG_ENUM_NAME(KeySchemeOpt, "Microsoft", "Mac");
-SJ_LABELS(KeySchemeOpt, "微軟注音", "Mac");
 enum class LayoutOpt { Standard, ETen };
 FCITX_CONFIG_ENUM_NAME(LayoutOpt, "Standard", "ETen");
 SJ_LABELS(LayoutOpt, "標準", "倚天");
-enum class PunctOpt { Apple, McBopomofo };
-FCITX_CONFIG_ENUM_NAME(PunctOpt, "Apple", "McBopomofo");
-SJ_LABELS(PunctOpt, "蘋果", "小麥");
 // 上游依程式自動挑聊天或書面；Linux 的 Wayland 前端不給程式名稱（ic->program() 是空的，2026-12-07 在 KDE 上實測），
 // 自動挑不出來，所以只讓使用者選一種（docs/linux-port-plan.md §1.7）。
 enum class ProfileOpt { Formal, Chat };
@@ -274,12 +268,7 @@ SJ_LABELS(RerankOpt, "保守", "標準", "積極");
 
 FCITX_CONFIGURATION(
     ShanjieConfig,
-    fcitx::OptionWithAnnotation<KeySchemeOpt, KeySchemeOptLabels> keyScheme{this, "KeyScheme", "按鍵習慣",
-                                                                            KeySchemeOpt::Microsoft};
     fcitx::OptionWithAnnotation<LayoutOpt, LayoutOptLabels> layout{this, "Layout", "鍵盤排列", LayoutOpt::Standard};
-    fcitx::OptionWithAnnotation<PunctOpt, PunctOptLabels> punctLayout{this, "PunctLayout", "中文句讀鍵位（按鍵習慣為 Mac 時）",
-                                                                      PunctOpt::Apple};
-    fcitx::Option<bool> halfPunct{this, "HalfPunct", "部分符號使用半形（按鍵習慣為 Mac 時）", false};
     fcitx::OptionWithAnnotation<ProfileOpt, ProfileOptLabels> profileMode{this, "ProfileMode", "聊天／書面", ProfileOpt::Formal};
     fcitx::Option<bool> prediction{this, "Prediction", "即時預測", true};
     fcitx::Option<bool> abbreviation{this, "Abbreviation", "可省略韻母", false};
@@ -316,10 +305,11 @@ struct Settings {
 
 Settings fromConfig(const ShanjieConfig &c) {
     Settings s{};
-    s.keyScheme = *c.keyScheme == KeySchemeOpt::Microsoft ? 1 : 0;
+    // 按鍵習慣固定微軟注音（Windows 的預設）。標點排列與部分符號半形只在 Mac 按鍵習慣有作用，所以也固定、不給設定。
+    s.keyScheme = 1;
+    s.punctLayout = 0;
+    s.halfPunct = 0;
     s.layout = static_cast<uint32_t>(*c.layout);
-    s.punctLayout = static_cast<uint32_t>(*c.punctLayout);
-    s.halfPunct = *c.halfPunct ? SHANJIE_HALF_PUNCT_DEFAULT_MASK : 0;
     s.profileMode = static_cast<uint32_t>(*c.profileMode);
     s.prediction = *c.prediction;
     s.abbreviation = *c.abbreviation;

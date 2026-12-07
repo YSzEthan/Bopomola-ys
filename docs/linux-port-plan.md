@@ -270,8 +270,8 @@ DBus 測試項目：
 
 實作結果：
 
-- 28 個選項（`linux/addon/src/shanjie.cpp` 的 `ShanjieConfig`），預設值照 Windows，醫學詞包照 macOS 預設關。存在 Fcitx5 的 `conf/shanjie.conf`；Fcitx5 自己的設定視窗與 `linux/settings/fcitx5-shanjie-settings` 改的是同一份。
-- 還沒實作或 Linux 上做不到的功能（Shift 單按切換、中英自動補空白、瀏覽器第一個音節、依程式自動挑聊天／書面，見 §1.7）不放進設定。
+- 25 個選項（`linux/addon/src/shanjie.cpp` 的 `ShanjieConfig`），預設值照 Windows，醫學詞包照 macOS 預設關。存在 Fcitx5 的 `conf/shanjie.conf`；Fcitx5 自己的設定視窗與 `linux/settings/fcitx5-shanjie-settings` 改的是同一份。
+- 還沒實作或 Linux 上做不到的功能（Shift 單按切換、中英自動補空白、瀏覽器第一個音節、依程式自動挑聊天／書面，見 §1.7）不放進設定。按鍵習慣固定微軟注音（`key_scheme` 1）；只在 Mac 按鍵習慣有作用的標點排列與部分符號半形也固定（0、0），不放進設定。
 - 建引擎的執行緒同一時間只有一條。建好時比對建的途中設定有沒有再變：排列或詞包變了就再建一次，其他設定直接補送。
 - 驗證（第 4 步測試的第 16 項）：讀寫設定、關直排變橫排、組字中開醫學詞包（新引擎建好但組字結束才換上，組字不中斷）、聊天／書面二選一、存檔後重啟還在、設定程式的命令列與視窗自我測試（broadway 後端）。換詞包的重建實測約 820 ms（全新載入約 3.9 秒）。TSan、ASan 下沒有報告。
 - 沒驗證：設定程式的版面。broadway 後端在沒有瀏覽器連上時不畫圖，截不到畫面，要靠手動看。

@@ -22,7 +22,7 @@ WINDOW_TITLE = "善解注音設定（非官方 Linux 移植）"
 
 # 分頁：(id, 標題, 選項)。外掛的每一個選項都要出現在某一頁（--check 會檢查）。
 PAGES = [
-    ("keys", "按鍵", ["KeyScheme", "Layout", "PunctLayout", "HalfPunct"]),
+    ("keys", "按鍵", ["Layout"]),
     ("smart", "智慧輸入與預測", ["Prediction", "Abbreviation", "Rerank", "RerankLevel", "Demote", "Tone3", "CandidateVertical"]),
     ("english", "中英混打", ["English", "EnglishKeyOrder", "EnglishReversalGuard", "EnglishOverwrite"]),
     ("packs", "詞包", ["PackACG", "PackQuotes", "PackIT", "PackMeme", "PackBeauty", "PackMedical"]),
@@ -32,9 +32,7 @@ PAGES = [
 
 # 說明文字。有引號出處的照上游設定程式的原文（windows/settings-ui、macos）。
 HELP = {
-    "KeyScheme": "選字、開候選窗等按鍵的習慣。",
-    "PunctLayout": "微軟注音模式一律採用原廠標點；按鍵習慣切回 Mac 可選擇蘋果或小麥。",
-    "HalfPunct": "按鍵習慣為 Mac 時，常用的 14 個符號鍵直接輸出半形字元。微軟注音一律半形，不受這項影響。",
+    "Layout": "按鍵習慣固定是微軟注音（選字、開候選窗、標點都照微軟注音）。",
     "Prediction": "打字過程中於候選列即時顯示後續詞彙預測。",
     "Abbreviation": "只打聲母、不打聲調也能從預測列選詞；開著時中英混打不作用。\n範例：ㄇ ㄊ → 明天　｜　ㄇ ㄅ ㄈ → 沒辦法",
     "Rerank": "依前後文語意重新排序候選詞。",
@@ -60,8 +58,6 @@ REBUILD = {"Layout", "PackACG", "PackQuotes", "PackIT", "PackMeme", "PackBeauty"
 
 # 某項只在另一項是某個值時有作用：(另一項, 那個值)。
 DEPENDS = {
-    "PunctLayout": ("KeyScheme", "Mac"),
-    "HalfPunct": ("KeyScheme", "Mac"),
     "RerankLevel": ("Rerank", "True"),
     "EnglishKeyOrder": ("English", "True"),
     "EnglishReversalGuard": ("English", "True"),

@@ -592,7 +592,7 @@ def t16(r, bus, log):
         c = fresh(bus)
         wait_loaded(c)
         conf = get_conf(fx)
-        r.equal("預設：按鍵習慣", str(conf.get("KeyScheme")), "Microsoft")
+        r.check("沒有按鍵習慣與標點選項", not {"KeyScheme", "PunctLayout", "HalfPunct"} & set(conf), str(sorted(conf)))
         r.equal("預設：醫學詞包關", str(conf.get("PackMedical")), "False")
         r.equal("預設：書面", str(conf.get("ProfileMode")), "Formal")
         r.check("沒有聊天程式清單", "ChatPrograms" not in conf, str(sorted(conf)))
