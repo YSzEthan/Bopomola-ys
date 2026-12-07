@@ -226,7 +226,14 @@ def t3(r, bus, fx, log):
     texts, labels = c.texts(), c.labels()
     r.check("候選窗打開", len(texts) >= 2, str(texts))
     r.check("標籤是 1. 2. …", labels[:2] == ["1. ", "2. "], str(labels[:3]))
+    r.equal("預設橫排", c.layout, 2)  # CandidateLayoutHint::Horizontal
+    c.key(KEY_ESCAPE)
+    c.key(KEY_ESCAPE)  # 關窗之後再清組字，免得換設定時把它送出
+    set_conf(fx, CandidateVertical=True)  # 這一項之後的按鍵照直排測（Windows 的預設）
+    c.type("su3")
+    c.key(KEY_DOWN)
     r.equal("直排", c.layout, 1)  # CandidateLayoutHint::Vertical
+    texts = c.texts()
     second = texts[1] if len(texts) > 1 else None
     c.key(ord("2"))
     r.equal("按 2 選第二個", c.preedit, second)
@@ -251,11 +258,13 @@ def t3(r, bus, fx, log):
     c.key(KEY_RETURN)
     r.equal("送出", c.commits[-1:], [target])
     c.key(KEY_ESCAPE)
+    set_conf(fx, CandidateVertical=False)
     c.destroy()
 
 
 def t4(r, bus, fx, log):
     print("4. PageDown：只有直排候選窗開著才吃；NumLock 不影響")
+    set_conf(fx, CandidateVertical=True)
     c = fresh(bus)
     c.type("su3")
     c.key(KEY_DOWN)
@@ -269,6 +278,12 @@ def t4(r, bus, fx, log):
     c.commits.clear()
     c.type("su3")
     r.check("候選窗沒開時 PageDown 放行", not c.key(KEY_PAGE_DOWN))
+    r.equal("而且先送出組字", c.commits, ["你"])
+    c.commits.clear()
+    set_conf(fx, CandidateVertical=False)
+    c.type("su3")
+    c.key(KEY_DOWN)
+    r.check("橫排候選窗開著時 PageDown 放行", not c.key(KEY_PAGE_DOWN))
     r.equal("而且先送出組字", c.commits, ["你"])
     c.destroy()
 
@@ -595,21 +610,22 @@ def t16(r, bus, log):
         r.check("沒有按鍵習慣與標點選項", not {"KeyScheme", "PunctLayout", "HalfPunct"} & set(conf), str(sorted(conf)))
         r.equal("預設：醫學詞包關", str(conf.get("PackMedical")), "False")
         r.equal("預設：書面", str(conf.get("ProfileMode")), "Formal")
+        r.equal("預設：橫排", str(conf.get("CandidateVertical")), "False")
         r.check("沒有聊天程式清單", "ChatPrograms" not in conf, str(sorted(conf)))
         desc = fx.controller.GetConfig(CONF_URI)[1]
         labels = {str(o[0]): str(o[2]) for d in desc for o in d[1]}
         r.equal("選項標籤", labels.get("Rerank"), "語意校正")
 
+        set_conf(fx, CandidateVertical=True)
+        c.type("su3")
+        c.key(KEY_DOWN)
+        r.equal("打開直排：候選窗直排", c.layout, 1)  # CandidateLayoutHint::Vertical
+        c.key(KEY_ESCAPE)
+        c.key(KEY_ESCAPE)
         set_conf(fx, CandidateVertical=False)
         c.type("su3")
         c.key(KEY_DOWN)
         r.equal("關掉直排：候選窗橫排", c.layout, 2)  # CandidateLayoutHint::Horizontal
-        c.key(KEY_ESCAPE)
-        c.key(KEY_ESCAPE)
-        set_conf(fx, CandidateVertical=True)
-        c.type("su3")
-        c.key(KEY_DOWN)
-        r.equal("打開直排：候選窗直排", c.layout, 1)
         c.key(KEY_ESCAPE)
         c.key(KEY_ESCAPE)
 

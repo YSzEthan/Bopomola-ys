@@ -125,7 +125,7 @@
 | key_scheme | 1 | 0 | Windows |
 | rerank / rerank_level | 1 / 1 | 0 / 1 | 兩邊 |
 | prediction | 1 | | 兩邊 |
-| candidate_vertical | 1 | 0 | Windows（macOS 是 0） |
+| candidate_vertical | 0（設定可改） | 0 | macOS（Windows 是 1）；使用者要求預設橫排 |
 | vertical_expand | **0** | 0 | macOS（理由見 §1.4） |
 | fuzzy / tone3 | 0 / 1 | | 兩邊 |
 | abbreviation | 0 | | 兩邊 |
@@ -270,7 +270,7 @@ DBus 測試項目：
 
 實作結果：
 
-- 25 個選項（`linux/addon/src/shanjie.cpp` 的 `ShanjieConfig`），預設值照 Windows，醫學詞包照 macOS 預設關。存在 Fcitx5 的 `conf/shanjie.conf`；Fcitx5 自己的設定視窗與 `linux/settings/fcitx5-shanjie-settings` 改的是同一份。
+- 25 個選項（`linux/addon/src/shanjie.cpp` 的 `ShanjieConfig`），預設值照 Windows，醫學詞包照 macOS 預設關，候選窗照 macOS 預設橫排（使用者要求）。存在 Fcitx5 的 `conf/shanjie.conf`；Fcitx5 自己的設定視窗與 `linux/settings/fcitx5-shanjie-settings` 改的是同一份。
 - 設定程式的分頁照上游 macOS（`docs/spec/macos-shell.md` §9.3）：一般（鍵盤、聊天／書面）、選字（選字、詞包、模糊輸入）、外觀（候選窗）、關於。上游的選字記憶與診斷頁對應的功能還沒做，所以沒有。
 - 還沒實作或 Linux 上做不到的功能（Shift 單按切換、中英自動補空白、瀏覽器第一個音節、依程式自動挑聊天／書面，見 §1.7）不放進設定。按鍵習慣固定微軟注音（`key_scheme` 1）；只在 Mac 按鍵習慣有作用的標點排列與部分符號半形也固定（0、0），不放進設定。
 - 建引擎的執行緒同一時間只有一條。建好時比對建的途中設定有沒有再變：排列或詞包變了就再建一次，其他設定直接補送。

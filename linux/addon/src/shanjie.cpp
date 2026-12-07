@@ -293,7 +293,7 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> fuzzyAdjacent{this, "FuzzyAdjacent", "模糊輸入：鄰鍵打錯", false};
     fcitx::Option<bool> fuzzyOneSymbol{this, "FuzzyOneSymbol", "模糊輸入：單一注音打錯", false};
     fcitx::Option<bool> tone3{this, "Tone3", "容許常見口語讀音與三聲變調", true};
-    fcitx::Option<bool> candidateVertical{this, "CandidateVertical", "候選窗直排", true};);
+    fcitx::Option<bool> candidateVertical{this, "CandidateVertical", "候選窗直排", false};);
 
 // 送進核心的值。layout 與 packs 只能在建引擎時給，改了要重建（shanjie.h new_packs、new_shared）。
 struct Settings {
