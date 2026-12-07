@@ -2,9 +2,9 @@
 
 # 可行性評估：上游核心在 Linux 上能不能用
 
-日期：2026-12-07　環境：Steam Deck（x86_64 Linux），cargo 1.100.1　上游 commit：`164e312`
+日期：2026-12-07　環境：Steam Deck（x86_64 Linux），cargo 1.100.1
 
-## 結果
+## 164e312 的結果
 
 | 項目 | 結果 |
 |---|---|
@@ -14,6 +14,19 @@
 | 缺模型時的測試 | 268 個單元測試中 28 個失敗，全是找不到 `data/lm/*.sjlm`（`Io` 錯誤） |
 | 補齊模型後的測試 | 1,274 通過、0 失敗、20 忽略 |
 
+## v1.1.0 重跑（commit `1c0149d`，2026-12-07）
+
+同一台 Steam Deck，cargo 1.100.1。模型用 `fetch-models.sh` 下載，8 個檔的 sha256 都通過。
+
+| 項目 | 結果 |
+|---|---|
+| `cargo build --release -p core` | 通過，27 秒，同樣 2 個警告（`learn_store.rs` 的 `AsRawFd`、`fcntl`） |
+| `libcore.a` | 16 MB（16,491,128 bytes）；`shanjie.h` 宣告的 53 個 `shanjie_*` 函式在 `nm` 裡都是 `T` 符號 |
+| `cargo test --release -p core` | 46 個測試套件，1,274 通過、0 失敗、20 忽略 |
+| 測試總時間 | 4,030 秒（約 67 分鐘）。164e312 那次記的是約 15 分鐘；兩次都沒有控制背景負載，差異原因沒查 |
+
+20 個被忽略的測試的原因仍然沒查。
+
 ## 重現步驟
 
 ```sh
@@ -22,7 +35,7 @@ git checkout 164e312
 mkdir -p data/lm
 GITHUB_REPOSITORY=Nanako0129/BopoMola bash scripts/fetch-models.sh   # 需要 gh 登入，約 270 MB，會驗 sha256
 cargo build --release -p core
-cargo test --release -p core        # 約 15 分鐘，每個測試檔都要載入模型
+cargo test --release -p core        # 每個測試檔都要載入模型；兩次實測約 15 分鐘與 67 分鐘
 ```
 
 模型不在 git 裡，是上游 release 的附件。
