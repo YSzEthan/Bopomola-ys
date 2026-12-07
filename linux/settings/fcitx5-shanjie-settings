@@ -9,6 +9,8 @@ GetConfig／SetConfig（fcitx://config/inputmethod/shanjie）讀寫，跟 Fcitx5
   fcitx5-shanjie-settings               開視窗
   fcitx5-shanjie-settings --list        列出全部設定
   fcitx5-shanjie-settings --set KEY=VALUE
+  fcitx5-shanjie-settings --learning    選字記憶的狀態
+  fcitx5-shanjie-settings --clear-learning
 """
 import argparse
 import sys
@@ -17,6 +19,7 @@ import gi
 from gi.repository import Gio, GLib
 
 CONFIG_URI = "fcitx://config/inputmethod/shanjie"
+LEARNING_URI = "fcitx://config/addon/shanjie/learning"  # 外掛的 sub-config：選字記憶的狀態與清除
 APP_ID = "org.fcitx.Fcitx5.Addon.Shanjie.Settings"
 WINDOW_TITLE = "善解注音設定（非官方 Linux 移植）"
 
@@ -29,7 +32,8 @@ PAGES = [
     ]),
     ("input", "選字", [
         ("選字", ["Prediction", "Abbreviation", "English", "EnglishReversalGuard", "EnglishKeyOrder",
-                  "EnglishOverwrite", "Demote", "Rerank", "RerankLevel"]),
+                  "EnglishOverwrite", "CJKSpacing", "Demote", "Rerank", "RerankLevel"]),
+        ("選字記憶", ["Learning"]),
         ("詞包", ["PackACG", "PackQuotes", "PackIT", "PackBeauty", "PackMeme", "PackMedical"]),
         ("模糊輸入", ["FuzzyEnEng", "FuzzyZhZ", "FuzzyChC", "FuzzyShS", "FuzzyAdjacent", "FuzzyOneSymbol", "Tone3"]),
     ]),
@@ -49,6 +53,9 @@ HELP = {
     "English": "無需切換輸入法即可直接輸入常用英文單字（僅標準排列支援）。",
     "EnglishKeyOrder": "依實際鍵盤順序辨識英文拼字。",
     "EnglishOverwrite": "開著時，在已經有注音的位置再按一個鍵，這一串會被當成英文。常打 ok、rust、gta6 這類字的人可以打開。",
+    "CJKSpacing": "送出時在中文與英文、數字之間自動補一個空格。Linux 上分不出哪個程式是終端機，打開後所有程式都會加。",
+    "Learning": "記住你選過的字詞，下次排前面；記錄只存在這台電腦。密碼欄不會學。"
+                "上游在認不出程式時不學，Linux 上 Fcitx5 一律認不出程式，所以這裡只擋密碼欄。",
     "PackACG": "擴充作品名稱、角色與 ACG 常用詞彙。",
     "PackQuotes": "收錄常見影劇、動漫與網路名言句型。",
     "PackIT": "收錄程式開發、雲端與人工智慧專有名詞。",
@@ -124,6 +131,26 @@ class Fcitx:
         payload = GLib.Variant("a{sv}", {key: GLib.Variant("s", value)})
         self._call("SetConfig", GLib.Variant("(sv)", (CONFIG_URI, payload)), None)
 
+    def learning(self):
+        """選字記憶的狀態：{OpenOk, WriteFailed, LastClearRc}，值都是字串。"""
+        reply = self._call("GetConfig", GLib.Variant("(s)", (LEARNING_URI,)), GLib.VariantType("(va(sa(sssva{sv})))"))
+        values, _description = reply.unpack()
+        return values if isinstance(values, dict) else {}
+
+    def clear_learning(self):
+        """清除選字記憶；回傳核心的回傳碼（0 是成功；-1 是引擎還沒載好，排隊等載好再清）。"""
+        payload = GLib.Variant("a{sv}", {"Clear": GLib.Variant("s", "True")})
+        self._call("SetConfig", GLib.Variant("(sv)", (LEARNING_URI, payload)), None)
+        return int(self.learning().get("LastClearRc", "-1"))
+
+
+def learning_status_text(state):
+    if state.get("OpenOk") != "True":
+        return "選字記憶無法存檔：只記在記憶體裡，重新啟動 Fcitx5 後就沒了。"
+    if state.get("WriteFailed") == "True":
+        return "選字記憶無法存檔：上次寫入失敗。"
+    return "選字記憶正常。"
+
 
 def check_pages(options):
     """每個選項都在某一頁、每頁列的都是真的選項。回傳錯誤訊息清單。"""
@@ -137,6 +164,20 @@ def check_pages(options):
 def run_command_line(arguments):
     fcitx = Fcitx()
     values, options = fcitx.read()
+    if arguments.learning:
+        state = fcitx.learning()
+        print(learning_status_text(state))
+        print("\t".join(f"{k}={state.get(k)}" for k in ("OpenOk", "WriteFailed", "LastClearRc")))
+        return 0
+    if arguments.clear_learning:
+        rc = fcitx.clear_learning()
+        if rc == 0:
+            print("已清除")
+        elif rc == -1:
+            print("排隊中：詞庫載好後清除")
+        else:
+            print(f"清除失敗，回傳碼 {rc}")
+        return 0 if rc in (0, -1) else 1
     if arguments.check:
         errors = check_pages(options)
         print("\n".join(errors) or f"分頁表完整：{len(options)} 項")
@@ -266,6 +307,7 @@ def run_window(arguments):
             for key, row in self.rows.items():
                 row.show(self.values.get(key))
             self.update_sensitivity()
+            self.refresh_learning()
             self.status.set_label("已讀取目前的設定。")
             return True
 
@@ -284,6 +326,8 @@ def run_window(arguments):
                             self.rows[key] = Row(self, key, options[key])
                             rows.append(self.rows[key].box)
                     page.append(rows)
+                    if section == "選字記憶":
+                        page.append(self.build_learning())
                 scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
                 scroller.set_child(page)
                 self.stack.add_titled(scroller, page_id, title)
@@ -291,6 +335,48 @@ def run_window(arguments):
                               margin_end=18)
             about.set_markup(ABOUT)
             self.stack.add_titled(about, "about", "關於")
+
+        def build_learning(self):
+            box = Gtk.Box(spacing=12, margin_top=6)
+            self.learning_label = Gtk.Label(xalign=0, hexpand=True, wrap=True)
+            button = Gtk.Button(label="清除選字記憶…")
+            button.connect("clicked", lambda _b: self.confirm_clear())
+            box.append(self.learning_label)
+            box.append(button)
+            return box
+
+        def refresh_learning(self):
+            if not hasattr(self, "learning_label"):
+                return
+            try:
+                self.learning_label.set_label(learning_status_text(self.fcitx.learning()))
+            except FcitxError as error:
+                self.learning_label.set_label(f"讀不到選字記憶的狀態：{error}")
+
+        # 清除前先確認（docs/spec/learning.md §9.2）；失敗照實說，不假裝成功。
+        def confirm_clear(self):
+            dialog = Gtk.AlertDialog(message="清除選字記憶？", detail="你選過的字詞記錄會全部刪掉，不能復原。",
+                                     buttons=["取消", "清除"], cancel_button=0, default_button=0)
+            dialog.choose(self, None, self.on_clear_answer)
+
+        def on_clear_answer(self, dialog, result):
+            try:
+                if dialog.choose_finish(result) != 1:
+                    return
+            except GLib.Error:
+                return
+            try:
+                rc = self.fcitx.clear_learning()
+            except FcitxError as error:
+                self.fail(str(error))
+                return
+            if rc == 0:
+                self.status.set_label("選字記憶已清除。")
+            elif rc == -1:
+                self.status.set_label("詞庫還在載入，載好後會清除選字記憶。")
+            else:
+                self.status.set_label(f"清除選字記憶失敗（回傳碼 {rc}）。記錄可能還在。")
+            self.refresh_learning()
 
         def update_sensitivity(self):
             for key, (other, wanted) in DEPENDS.items():
@@ -337,6 +423,7 @@ def run_window(arguments):
                 print(f"按直排開關：{before} → {after}")
                 ok = after != before
                 row.control.set_active(before == "True")
+                print(f"選字記憶狀態：{window.learning_label.get_label()}")
             print("結果：" + ("PASS" if ok else "FAIL"))
             self.exit_code = 0 if ok else 1
             self.quit()
@@ -352,9 +439,11 @@ def main():
     parser.add_argument("--list", action="store_true", help="列出全部設定與目前的值")
     parser.add_argument("--set", metavar="KEY=VALUE", help="寫一項")
     parser.add_argument("--check", action="store_true", help="檢查分頁表有沒有漏掉外掛的選項")
+    parser.add_argument("--learning", action="store_true", help="顯示選字記憶的狀態")
+    parser.add_argument("--clear-learning", action="store_true", help="清除選字記憶（不再確認）")
     parser.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     arguments = parser.parse_args()
-    if arguments.list or arguments.set or arguments.check:
+    if arguments.list or arguments.set or arguments.check or arguments.learning or arguments.clear_learning:
         try:
             return run_command_line(arguments)
         except FcitxError as error:

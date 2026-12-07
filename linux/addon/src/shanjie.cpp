@@ -24,10 +24,13 @@
 #include <fcitx-config/option.h>
 #include <fcitx-config/rawconfig.h>
 #include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/event.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/log.h>
+#include <fcitx-utils/standardpath.h>
 #include <fcitx-utils/textformatflags.h>
+#include <fcitx-utils/utf8.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/candidatelist.h>
@@ -50,9 +53,10 @@ FCITX_DEFINE_LOG_CATEGORY(shanjie_log, "shanjie");
 
 constexpr uint32_t kChar = 1, kSpace = 2, kEnter = 3, kBackspace = 4, kDelete = 5, kEsc = 6, kLeft = 7, kRight = 8, kUp = 9,
                    kDown = 10, kHome = 11, kEnd = 12, kTab = 13, kPageUp = 14, kPageDown = 15;
-constexpr uint32_t kModShift = 1u << 0, kModCtrl = 1u << 1, kModCaps = 1u << 4;
+constexpr uint32_t kModShift = 1u << 0, kModCtrl = 1u << 1, kModCommand = 1u << 3, kModCaps = 1u << 4;
 constexpr auto kEnterWait = std::chrono::milliseconds(100);  // windows/host/src/engine.rs:266 ENTER_WAIT
 constexpr const char *kEnglishHint = "空白：英文斷開";             // docs/spec/windows-tip.md §3.15
+constexpr uint64_t kRowDwellUsec = 100000;  // 聯想列等新結果的上限（docs/spec/macos-shell.md §14.3、windows/tip/src/poll.rs:22）
 
 // docs/linux-port-plan.md §1.6：上游 Windows 版的標點候選表（windows/host/src/engine.rs:736-747）。
 constexpr const char *kPunctTable =
@@ -138,9 +142,21 @@ struct RerankOps {
     static int32_t run(Job *j) { return shanjie_rerank_run(j); }
     static void free(Job *j) { shanjie_rerank_free(j); }
 };
+// 只給測試用：讓聯想列的背景工作慢下來，才測得到「等 100 ms 收起」（linux/tests/dbus_test.py 第 18 項）。
+int testPredDelayMs() {
+    static const int ms = [] {
+        const char *v = std::getenv("SHANJIE_TEST_PRED_DELAY_MS");
+        return v ? std::atoi(v) : 0;
+    }();
+    return ms;
+}
+
 struct PredOps {
     using Job = ShanjiePredJob;
-    static int32_t run(Job *j) { return shanjie_pred_run(j); }
+    static int32_t run(Job *j) {
+        if (const int ms = testPredDelayMs(); ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        return shanjie_pred_run(j);
+    }
     static void free(Job *j) { shanjie_pred_free(j); }
 };
 
@@ -270,6 +286,8 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> englishKeyOrder{this, "EnglishKeyOrder", "依按鍵順序判斷英文", true};
     fcitx::Option<bool> englishReversalGuard{this, "EnglishReversalGuard", "快打時鍵序顛倒不當英文", true};
     fcitx::Option<bool> englishOverwrite{this, "EnglishOverwrite", "在同一組聲韻位置重複按鍵時視為英文輸入", false};
+    fcitx::Option<bool> cjkSpacing{this, "CJKSpacing", "中英文之間自動加空格", false};
+    fcitx::Option<bool> learning{this, "Learning", "選字學習", true};
     fcitx::Option<bool> demote{this, "Demote", "避免把敏感字詞排在前面", true};
     fcitx::Option<bool> rerank{this, "Rerank", "語意校正", true};
     fcitx::OptionWithAnnotation<RerankOpt, RerankOptLabels> rerankLevel{this, "RerankLevel", "語意校正強度",
@@ -288,6 +306,15 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> fuzzyOneSymbol{this, "FuzzyOneSymbol", "模糊輸入：單一注音打錯", false};
     fcitx::Option<bool> tone3{this, "Tone3", "容許常見口語讀音與三聲變調", true};
     fcitx::Option<bool> candidateVertical{this, "CandidateVertical", "候選窗直排", false};);
+
+// 選字記憶的狀態與清除（設定程式經 Controller1 讀寫 fcitx://config/addon/shanjie/learning）。
+// 用 sub-config 而不是自己的 DBus 物件：外掛是 OnDemand，這條路會順便把外掛載入（fcitx5 dbusmodule.cpp:344、410-417）。
+FCITX_CONFIGURATION(
+    LearningState,
+    fcitx::Option<bool> openOk{this, "OpenOk", "選字記憶檔已開啟", false};
+    fcitx::Option<bool> writeFailed{this, "WriteFailed", "上次寫入選字記憶失敗", false};
+    fcitx::Option<int> lastClearRc{this, "LastClearRc", "上次清除的回傳碼（-1 是還沒清過或還在排隊）", -1};
+    fcitx::Option<bool> clear{this, "Clear", "清除選字記憶", false};);
 
 // 送進核心的值。layout 與 packs 只能在建引擎時給，改了要重建（shanjie.h new_packs、new_shared）。
 struct Settings {
@@ -444,6 +471,92 @@ ShanjieEngine *buildEngine(const std::function<ShanjieEngine *()> &make, const S
     return e;
 }
 
+// ---- 前文（docs/linux-port-plan.md §1.10；照 windows/tip/src/leftctx.rs:95-167） ----
+
+std::vector<uint32_t> decodeUtf8(const std::string &s) {
+    std::vector<uint32_t> out;
+    for (size_t i = 0; i < s.size();) {
+        uint32_t c = 0;
+        const auto next = fcitx::utf8::getNextChar(s.begin() + static_cast<std::ptrdiff_t>(i), s.end(), &c);
+        if (!fcitx::utf8::isValidChar(c)) break;
+        out.push_back(c);
+        i = static_cast<size_t>(next - s.begin());
+    }
+    return out;
+}
+
+bool isCombining(uint32_t c) {
+    return (c >= 0x300 && c <= 0x36F) || (c >= 0x1AB0 && c <= 0x1AFF) || (c >= 0x1DC0 && c <= 0x1DFF) ||
+           (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE20 && c <= 0xFE2F) || c == 0x3099 || c == 0x309A ||
+           (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF) || c == 0x200D;
+}
+
+// 游標（或選取範圍的起點）前面的文字：最多 256 個字元，被截斷時丟掉開頭的組合記號；斷在最後一個換行、NUL、
+// U+FFFC 之後；控制字元換成空白；最多 64 個 scalar。單位是 Fcitx5 的字元（surroundingtext.h），不是 UTF-16。
+std::string leftContextOf(const std::string &text, unsigned int end) {
+    std::vector<uint32_t> cps = decodeUtf8(text);
+    cps.resize(std::min<size_t>(cps.size(), end));
+    size_t start = cps.size() > 256 ? cps.size() - 256 : 0;
+    if (start > 0) {
+        while (start < cps.size() && isCombining(cps[start])) start++;
+    }
+    for (size_t i = cps.size(); i > start; i--) {
+        const uint32_t c = cps[i - 1];
+        if (c == '\n' || c == '\r' || c == 0 || c == 0xFFFC || c == 0x2028 || c == 0x2029) {
+            start = i;
+            break;
+        }
+    }
+    if (cps.size() - start > 64) start = cps.size() - 64;
+    std::string out;
+    for (size_t i = start; i < cps.size(); i++) {
+        uint32_t c = cps[i];
+        if (c < 0x20 || c == 0x7F || (c >= 0x80 && c <= 0x9F)) c = ' ';
+        out += fcitx::utf8::UCS4ToUTF8(c);
+    }
+    return out;
+}
+
+// ---- 中英文之間自動加空格（docs/spec/english-mixed.md §9；照 windows/tip/src/cjk_spacing.rs） ----
+
+enum class CharKind { Unknown, Han, Ascii, Other };
+
+bool isHan(uint32_t c) {  // 同 core/src/learn.rs is_han、cjk_spacing.rs:20
+    return (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||
+           (c >= 0x20000 && c <= 0x2A6DF) || (c >= 0x2A700 && c <= 0x2EBEF) || (c >= 0x30000 && c <= 0x3134F) ||
+           (c >= 0x2F800 && c <= 0x2FA1F) || c == 0x3007;
+}
+
+CharKind kindOf(uint32_t c) {
+    if (c < 0x80) {
+        return ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) ? CharKind::Ascii
+                                                                                            : CharKind::Other;
+    }
+    return isHan(c) ? CharKind::Han : CharKind::Other;
+}
+
+bool isVariationSelector(uint32_t c) { return (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF); }
+
+// 文字裡漢字與 A-Za-z0-9 相鄰處、以及開頭與上一個字之間插空白（cjk_spacing.rs:63 apply_str）；回傳最後一個字的類別。
+CharKind spaceOut(std::string &text, CharKind prev, bool insert) {
+    std::string out;
+    CharKind last = prev;
+    for (uint32_t c : decodeUtf8(text)) {
+        if (isVariationSelector(c)) {
+            out += fcitx::utf8::UCS4ToUTF8(c);
+            continue;
+        }
+        const CharKind k = kindOf(c);
+        if (insert && ((last == CharKind::Han && k == CharKind::Ascii) || (last == CharKind::Ascii && k == CharKind::Han))) {
+            out += ' ';
+        }
+        out += fcitx::utf8::UCS4ToUTF8(c);
+        last = k;
+    }
+    if (insert) text = std::move(out);
+    return last;
+}
+
 // ---- 按鍵（docs/linux-port-plan.md §1.1） ----
 
 // Shift 後的符號換回美式鍵盤上不按 Shift 的鍵帽。已知限制：只在美式配置下成立。
@@ -464,7 +577,7 @@ struct Translated {
     ShanjieKey key{};
 };
 
-Translated translate(const fcitx::Key &key, bool pageKeysOpen) {
+Translated translate(const fcitx::Key &key, bool windowOpen, bool pageKeysOpen) {
     const fcitx::KeyStates states = key.states();
     // Alt、Super、Meta、Hyper、AltGr（Mod5）：放行，不呼叫核心（windows/tip/src/keys.rs:69）。
     const fcitx::KeyStates blocked{fcitx::KeyState::Alt,    fcitx::KeyState::Super, fcitx::KeyState::Super2,
@@ -485,7 +598,10 @@ Translated translate(const fcitx::Key &key, bool pageKeysOpen) {
     case FcitxKey_space: return core(kSpace);
     case FcitxKey_Return:
     case FcitxKey_KP_Enter: return core(kEnter);
-    case FcitxKey_BackSpace: return core(kBackspace);
+    case FcitxKey_BackSpace:
+        // 候選窗開著時 Ctrl+Backspace：忘記這個詞（shanjie.h:502-516 要 COMMAND；照 macOS 的 ⌘⌫，Windows 版沒有這個鍵）。
+        if (windowOpen && (mods & ~kModCaps) == kModCtrl) return Translated{KeyClass::Core, {kBackspace, 0, (mods & ~kModCtrl) | kModCommand}};
+        return core(kBackspace);
     case FcitxKey_Delete: return core(kDelete);
     case FcitxKey_Escape: return core(kEsc);
     case FcitxKey_Left: return core(kLeft);
@@ -505,6 +621,17 @@ Translated translate(const fcitx::Key &key, bool pageKeysOpen) {
     }
     if (sym >= 0x21 && sym <= 0x7E) return core(kChar, unshiftedKeycap(sym));
     return {KeyClass::OutOfTable, {}};
+}
+
+// 放行給 App 的鍵之後，游標前面那個字是什麼（windows/tip/src/cjk_spacing.rs passthrough_next_kind）。
+CharKind passedKind(const Translated &t) {
+    if (t.cls != KeyClass::Core || (t.key.modifiers & ~(kModShift | kModCaps)) != 0) return CharKind::Unknown;
+    if (t.key.kind == kSpace) return CharKind::Other;
+    if (t.key.kind != kChar) return CharKind::Unknown;
+    const uint32_t c = t.key.ch;
+    if (c >= 'a' && c <= 'z') return CharKind::Ascii;
+    if (c >= '0' && c <= '9') return (t.key.modifiers & kModShift) ? CharKind::Other : CharKind::Ascii;
+    return CharKind::Other;
 }
 
 // ---- 外掛 ----
@@ -544,10 +671,19 @@ public:
         pred_.start([this] { dispatcher_.schedule([this] { drainJobs(); }); });
         fcitx::readAsIni(config_, kConfFile);
         settings_ = fromConfig(config_);
+        // 我們自己送出之後，Fcitx5 不會更新 surrounding text（inputcontext.cpp:416-424）；等客戶端回報新的才算新鮮。
+        surroundingWatch_ = instance_->watchEvent(
+            fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
+            [this](fcitx::Event &event) {
+                auto &e = static_cast<fcitx::InputContextEvent &>(event);
+                if (e.inputContext() == owner_.get()) surroundingFresh_ = true;
+            });
         startBuild(nullptr);
     }
 
     ~ShanjieEngineAddon() override {
+        rowDwell_.reset();
+        surroundingWatch_.reset();
         if (builder_.joinable()) builder_.join();
         rerank_.stop();
         pred_.stop();
@@ -566,6 +702,31 @@ public:
         config_.load(raw, true);
         fcitx::safeSaveAsIni(config_, kConfFile);
         applySettings();
+    }
+
+    const fcitx::Configuration *getSubConfig(const std::string &path) const override {
+        if (path != "learning") return nullptr;
+        uint32_t flags = 0;
+        if (engine_ && shanjie_engine_learning_status(engine_, &flags) != 0) flags = 0;
+        learningState_.openOk.setValue(learningOpenOk_);
+        learningState_.writeFailed.setValue((flags & 1) != 0);
+        learningState_.lastClearRc.setValue(lastClearRc_);
+        learningState_.clear.setValue(false);
+        return &learningState_;
+    }
+
+    void setSubConfig(const std::string &path, const fcitx::RawConfig &raw) override {
+        if (path != "learning") return;
+        LearningState request;
+        request.load(raw, true);
+        if (!*request.clear) return;
+        // 清除（docs/spec/learning.md §9.2）：只動正在用的引擎；還沒載好就排隊，換上時再清（install）。
+        lastClearRc_ = -1;
+        if (engine_) {
+            clearLearning(engine_);
+        } else {
+            clearQueued_ = true;
+        }
     }
 
     void reloadConfig() override {
@@ -593,6 +754,7 @@ public:
             if (!ic->inputPanel().clientPreedit().empty()) mode = 1;
         }
         endComposition(ic, mode);
+        lastKind_ = CharKind::Unknown;  // Fcitx5 自己送出的組字不經過我們（instance.cpp:1044-1047）；回來時游標也可能換了地方
     }
 
     // 使用者點了組字區（InvokeAction）。預設做法會先送出客戶端組字、再呼叫 reset()，reset() 又用 mode 0
@@ -602,6 +764,7 @@ public:
         event.filter();
         if (!engine_ || owner_.get() != ic) return;
         endComposition(ic, isPassword(ic) ? 1 : 0);
+        lastKind_ = CharKind::Unknown;  // 點了組字區：游標可能移走了
     }
 
     // 客戶端的 Reset（Fcitx5 只在有焦點時呼叫）：送出畫面上的字，同 macOS commitComposition。
@@ -609,6 +772,7 @@ public:
         auto *ic = event.inputContext();
         if (!engine_ || owner_.get() != ic) return;
         endComposition(ic, isPassword(ic) ? 1 : 0);
+        lastKind_ = CharKind::Unknown;  // 客戶端 Reset 多半是游標被移走了
     }
 
     void keyEvent(const fcitx::InputMethodEntry &, fcitx::KeyEvent &keyEvent) override {
@@ -617,13 +781,20 @@ public:
         auto *ic = keyEvent.inputContext();
         trySwap();
         claim(ic);
-        const Translated t = translate(keyEvent.rawKey(), lastVertical_ == 1 && lastSelected_ >= 0);
-        if (t.cls == KeyClass::PassThrough) return;
+        const Translated t = translate(keyEvent.rawKey(), lastSelected_ >= 0, lastVertical_ == 1 && lastSelected_ >= 0);
+        if (t.cls == KeyClass::PassThrough) {
+            lastKind_ = CharKind::Unknown;
+            return;
+        }
         if (t.cls == KeyClass::OutOfTable) {
             // 表外的鍵：組字中先送出，再放行（macOS Shell.swift:2176-2182）。
             if (composing_) endComposition(ic, isPassword(ic) ? 1 : 0);
+            lastKind_ = CharKind::Unknown;
             return;
         }
+        allowLearning(ic);
+        // 可能開始組字的鍵之前帶入前文（shanjie.h:466-483）：第 2 鍵以後不送，核心會自己留著。
+        if (!composing_ && t.key.kind == kChar && (t.key.modifiers & ~kModShift) == 0) sendLeftContext(ic);
         // Enter（候選窗沒開時）：先等這段組字的語意校正，最多 100 ms（Shell.swift:2183、engine.rs:1621-1666）。
         if (t.key.kind == kEnter && lastSelected_ < 0) {
             if (ShanjieRerankJob *job = rerank_.waitDone(kEnterWait)) applyRerank(ic, job);
@@ -638,7 +809,11 @@ public:
         const bool handled = out->handled;
         render(ic, *out);
         takeJobs(ic, true);
-        if (handled) keyEvent.filterAndAccept();
+        if (handled) {
+            keyEvent.filterAndAccept();
+        } else {
+            lastKind_ = passedKind(t);  // 放行的鍵：送出（如果有）之後，App 自己打上這個鍵
+        }
     }
 
     void pick(fcitx::InputContext *ic, uint32_t index) {
@@ -648,6 +823,7 @@ public:
             uint32_t pending = 0;
             if (shanjie_engine_pred_pending(engine_, &pending) == 0 && pending) return;
         }
+        allowLearning(ic);
         ShanjieOutput *o = nullptr;
         const int32_t rc = shanjie_engine_pick(engine_, index, &o);
         auto out = copyOut(o);
@@ -733,6 +909,7 @@ private:
         applyChanged(e, buildSettings_, settings_);  // 建的途中改的其他設定
         if (!engine_) {
             engine_ = e;
+            install(engine_);
             SJ_INFO() << "engine loaded in " << ms << " ms";
             return;
         }
@@ -748,9 +925,60 @@ private:
         pred_.discard();
         shanjie_engine_free(engine_);
         engine_ = std::exchange(pending_, nullptr);
+        install(engine_);
         resetShown();
         if (auto *ic = owner_.get()) clearUI(ic);  // 組字結束後還可能留著舊引擎的聯想列
         SJ_INFO() << "engine swapped";
+    }
+
+    // 引擎開始使用時（主執行緒）才開選字記憶檔（windows/host/src/engine.rs:971-987 swap_engine_locked）：
+    // 還沒換上的引擎不開檔，舊引擎繼續寫的東西就不會被新引擎第一次的整檔重寫蓋掉，清除也只要處理正在用的引擎。
+    void install(ShanjieEngine *e) {
+        const std::string dir = fcitx::StandardPath::global().userDirectory(fcitx::StandardPath::Type::PkgData) +
+                                "/shanjie/learning";
+        const int32_t rc = shanjie_engine_learning_open(e, dir.c_str());
+        learningOpenOk_ = rc == 0;
+        if (rc != 0) SJ_ERROR() << "learning_open failed, rc=" << rc << "; learning stays in memory only";
+        check("set_learning", shanjie_engine_set_learning(e, 0));
+        if (std::exchange(clearQueued_, false)) clearLearning(e);
+    }
+
+    void clearLearning(ShanjieEngine *e) {
+        lastClearRc_ = shanjie_engine_learning_clear(e);
+        if (lastClearRc_ != 0) SJ_ERROR() << "learning_clear failed, rc=" << lastClearRc_;
+    }
+
+    // 學不學（docs/linux-port-plan.md §1.10）：設定開著、而且不是密碼欄。上游還擋「認不出的 App」，Linux 永遠認不出，
+    // 照擋的話等於永遠不學，所以只擋密碼欄（使用者決定，2026-12-07）。
+    void allowLearning(fcitx::InputContext *ic) {
+        const uint32_t on = *config_.learning && !isPassword(ic) ? 1 : 0;
+        check("set_learning", shanjie_engine_set_learning(engine_, on));
+    }
+
+    void stopLearning() {
+        if (engine_) check("set_learning", shanjie_engine_set_learning(engine_, 0));
+    }
+
+    void sendLeftContext(fcitx::InputContext *ic) {
+        std::string ctx;
+        const auto &st = ic->surroundingText();
+        const bool fresh = !isPassword(ic) && surroundingFresh_ && st.isValid() &&
+                           ic->capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText);
+        if (fresh) {
+            ctx = leftContextOf(st.text(), std::min(st.cursor(), st.anchor()));
+            // 讀到新鮮的前文時，順便定出游標前面那個字（macOS 的做法，english-mixed.md §9）；
+            // 行首或空欄位前面沒有字，當成「其他」，不補空白。
+            lastKind_ = ctx.empty() ? CharKind::Other : spaceOut(ctx, CharKind::Unknown, false);
+        }
+        check("set_left_context", shanjie_engine_set_left_context(engine_, ctx.empty() ? nullptr : ctx.c_str()));
+    }
+
+    // 所有送出都走這裡：中英之間補空白（預設關，密碼欄不補），記下最後一個字的類別。
+    void commitText(fcitx::InputContext *ic, std::string text) {
+        if (text.empty()) return;
+        lastKind_ = spaceOut(text, lastKind_, *config_.cjkSpacing && !isPassword(ic));
+        ic->commitString(text);
+        surroundingFresh_ = false;
     }
 
     // 設定變了：其他設定直接送進現有的引擎（含等著換上的那顆），排列或詞包變了就重建。
@@ -786,7 +1014,10 @@ private:
             pred_.discard();
             resetShown();
         }
+        stopLearning();
         owner_ = ic->watch();
+        surroundingFresh_ = true;  // 換了輸入框：它回報的前文跟我們送給別人的字無關
+        lastKind_ = CharKind::Unknown;
     }
 
 
@@ -796,7 +1027,8 @@ private:
         ShanjieOutput *o = nullptr;
         const int32_t rc = shanjie_engine_reset(engine_, mode, &o);
         auto out = copyOut(o);
-        if (rc == 0 && out && !out->commit.empty()) ic->commitString(out->commit);
+        if (rc == 0 && out) commitText(ic, out->commit);
+        stopLearning();
         clearUI(ic);
         resetShown();
     }
@@ -807,14 +1039,18 @@ private:
         if (engine_ && snap([&](auto o) { return shanjie_engine_reset(engine_, 1, o); }) != 0) SJ_ERROR() << "reset failed";
         rerank_.discard();
         pred_.discard();
+        stopLearning();
         if (ic) clearUI(ic);
         resetShown();
+        lastKind_ = CharKind::Unknown;
     }
 
     void resetShown() {
         composing_ = false;
         lastSelected_ = -1;
         lastVertical_ = 0;
+        lastRow_.clear();
+        rowDwell_.reset();
     }
 
     void clearUI(fcitx::InputContext *ic) {
@@ -900,7 +1136,7 @@ private:
 
     // docs/linux-port-plan.md §1.2–§1.4。
     void render(fcitx::InputContext *ic, const Out &out) {
-        if (!out.commit.empty()) ic->commitString(out.commit);
+        commitText(ic, out.commit);
         if (!out.handled && out.commit.empty()) return;  // 什麼都不碰（Shell.swift:2644）
         const bool password = isPassword(ic);
         auto &panel = ic->inputPanel();
@@ -935,24 +1171,31 @@ private:
 
         const bool window = out.selected >= 0;
         const bool showList = !out.candidates.empty() && (window || !password);
+        const bool hint = !showList && out.englishLen > 0 && out.candidates.empty() && !password;
+        // 聯想列等新結果（docs/spec/macos-shell.md §14.3）：新的還在算時，舊的照樣顯示（點了不送，見 pick），最多 100 ms。
+        // 按鍵的輸出一律不帶聯想列（shanjie.h:663-666），不留的話每按一鍵就閃掉。
+        bool keepRow = false;
+        if (!showList && !hint && !window && !password && !lastRow_.empty()) {
+            uint32_t pending = 0;
+            keepRow = shanjie_engine_pred_pending(engine_, &pending) == 0 && pending;
+        }
         if (showList) {
-            const auto count = static_cast<uint32_t>(out.candidates.size());
-            auto list = std::make_unique<ShanjieCandidateList>(this, window && out.first > 0,
-                                                               window && out.first + count < out.total);
-            list->setLayoutHint(out.vertical == 1 || out.vertical == 2 ? fcitx::CandidateLayoutHint::Vertical
-                                                                       : fcitx::CandidateLayoutHint::Horizontal);
-            list->setPageSize(static_cast<int>(count));
-            std::vector<std::string> labels;
-            for (uint32_t i = 0; i < count; i++) {
-                // 候選窗標 1–9；聯想列只在第一格標 ⇥（shanjie.h:118、CandidateCells.swift:214-219）。
-                labels.push_back(window ? std::to_string(i + 1) + ". " : (i == 0 ? "⇥ " : ""));
-                list->append<ShanjieCandidateWord>(this, out.candidates[i], i);
-            }
-            list->setLabels(labels);
-            if (window) list->setGlobalCursorIndex(out.selected);
-            panel.setCandidateList(std::move(list));
-        } else if (out.englishLen > 0 && out.candidates.empty() && !password) {
+            panel.setCandidateList(makeList(out.candidates, window, out.first, out.total, out.vertical, out.selected));
+        } else if (keepRow) {
+            panel.setCandidateList(makeList(lastRow_, false, 0, 0, lastRowVertical_, -1));
+        } else if (hint) {
             panel.setAuxUp(fcitx::Text(kEnglishHint));
+        }
+        if (showList && !window) {
+            lastRow_ = out.candidates;
+            lastRowVertical_ = out.vertical;
+        } else if (!keepRow) {
+            lastRow_.clear();
+        }
+        if (!keepRow) {
+            rowDwell_.reset();
+        } else if (!rowDwell_ || rowDwellFired_) {  // 上一個計時已經跑完（回呼裡不能把它清掉）：重新開始
+            startRowDwell(ic);
         }
         lastSelected_ = showList ? out.selected : -1;
         lastVertical_ = showList ? out.vertical : 0;
@@ -960,6 +1203,43 @@ private:
         // 不做 macOS 的去重（Shell.swift:2680-2690，那是為了 marked text 會重設 App 狀態）；Fcitx5 自己會略過重複的空組字。
         ic->updatePreedit();
         ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+    }
+
+    std::unique_ptr<fcitx::CandidateList> makeList(const std::vector<std::string> &cands, bool window, uint32_t first,
+                                                   uint32_t total, uint32_t vertical, int32_t selected) {
+        const auto count = static_cast<uint32_t>(cands.size());
+        auto list = std::make_unique<ShanjieCandidateList>(this, window && first > 0, window && first + count < total);
+        list->setLayoutHint(vertical == 1 || vertical == 2 ? fcitx::CandidateLayoutHint::Vertical
+                                                           : fcitx::CandidateLayoutHint::Horizontal);
+        list->setPageSize(static_cast<int>(count));
+        std::vector<std::string> labels;
+        for (uint32_t i = 0; i < count; i++) {
+            // 候選窗標 1–9；聯想列只在第一格標 ⇥（shanjie.h:118、CandidateCells.swift:214-219）。
+            labels.push_back(window ? std::to_string(i + 1) + ". " : (i == 0 ? "⇥ " : ""));
+            list->append<ShanjieCandidateWord>(this, cands[i], i);
+        }
+        list->setLabels(labels);
+        if (window) list->setGlobalCursorIndex(selected);
+        return list;
+    }
+
+    // 時間到還沒有新結果：收起聯想列，組字留著。回呼裡不能動 rowDwell_ 本身（正在執行它）。
+    void startRowDwell(fcitx::InputContext *ic) {
+        SJ_DEBUG() << "row dwell started";
+        rowDwellFired_ = false;
+        rowDwell_ = instance_->eventLoop().addTimeEvent(
+            // 精確度給 1 ms：給 0 是 sd-event 的預設值（最多晚 250 ms），實測會晚到 220 ms。
+            CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kRowDwellUsec, 1000,
+            [this, ref = ic->watch()](fcitx::EventSourceTime *, uint64_t) {
+                rowDwellFired_ = true;
+                auto *ic = ref.get();
+                SJ_DEBUG() << "row dwell fired, owner=" << (ic && ic == owner_.get()) << " row=" << lastRow_.size();
+                if (!ic || ic != owner_.get() || lastRow_.empty()) return true;
+                lastRow_.clear();
+                ic->inputPanel().setCandidateList(nullptr);
+                ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+                return true;
+            });
     }
 
     fcitx::Instance *instance_;
@@ -980,6 +1260,17 @@ private:
     bool composing_ = false;
     int32_t lastSelected_ = -1;
     uint32_t lastVertical_ = 0;
+    std::vector<std::string> lastRow_;  // 畫面上的被動聯想列（等新結果時照樣顯示）
+    uint32_t lastRowVertical_ = 0;
+    std::unique_ptr<fcitx::EventSourceTime> rowDwell_;
+    bool rowDwellFired_ = false;
+    std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> surroundingWatch_;
+    bool surroundingFresh_ = true;  // surrounding text 在我們上次送出之後更新過
+    CharKind lastKind_ = CharKind::Unknown;  // 游標前面那個字（中英自動空白）
+    bool learningOpenOk_ = false;
+    int32_t lastClearRc_ = -1;
+    bool clearQueued_ = false;
+    mutable LearningState learningState_;
 };
 
 void ShanjieCandidateWord::select(fcitx::InputContext *ic) const { addon_->pick(ic, index_); }

@@ -23,6 +23,7 @@ CAP_PREEDIT = 1 << 1
 CAP_PASSWORD = 1 << 3
 CAP_FORMATTED_PREEDIT = 1 << 4
 CAP_CLIENT_UNFOCUS_COMMIT = 1 << 5
+CAP_SURROUNDING_TEXT = 1 << 6
 CAP_CLIENT_SIDE_INPUT_PANEL = 1 << 39
 BASE_CAPS = CAP_FORMATTED_PREEDIT | CAP_CLIENT_SIDE_INPUT_PANEL
 
@@ -30,9 +31,12 @@ FMT_UNDERLINE = 1 << 3
 FMT_HIGHLIGHT = 1 << 4
 FMT_DONT_COMMIT = 1 << 5
 
+KEY_BACKSPACE = 0xFF08
 KEY_TAB = 0xFF09
 KEY_RETURN = 0xFF0D
 KEY_ESCAPE = 0xFF1B
+KEY_HOME = 0xFF50
+KEY_LEFT = 0xFF51
 KEY_DOWN = 0xFF54
 KEY_PAGE_UP = 0xFF55
 KEY_PAGE_DOWN = 0xFF56
@@ -59,6 +63,7 @@ class Client:
         self.has_prev = False
         self.has_next = False
         self.layout = 0
+        self.candidate_history = []
         self.context = GLib.MainContext.default()
         portal = bus.get_object(SERVICE, "/org/freedesktop/portal/inputmethod")
         path, _uuid = portal.CreateInputContext([("program", program)], dbus_interface="org.fcitx.Fcitx.InputMethod1")
@@ -82,6 +87,7 @@ class Client:
     def on_client_side_ui(self, preedit, _cursor, aux_up, _aux_down, candidates, cursor, layout, has_prev, has_next):
         self.panel_preedit = "".join(str(text) for text, _flags in preedit)
         self.candidates = [(str(label), str(text)) for label, text in candidates]
+        self.candidate_history.append([text for _label, text in self.candidates])
         self.candidate_cursor = int(cursor)
         self.aux_up = "".join(str(text) for text, _flags in aux_up)
         self.has_prev = bool(has_prev)
@@ -139,10 +145,15 @@ def wait_for_name(bus, name, present=True, timeout=15.0):
 
 
 class Fcitx:
-    def __init__(self, bus, log_path):
+    def __init__(self, bus, log_path, extra_env=None):
         self.bus = bus
         cmd = shlex.split(os.environ.get("SHANJIE_FCITX5_CMD", "fcitx5"))
         env = dict(os.environ)
+        extra_env = extra_env or {}
+        env.update(extra_env)
+        if "flatpak" in cmd:  # 指令是 `env HOME=… flatpak run …`；明確用 --env= 帶進沙盒，不靠 flatpak 自己轉
+            at = cmd.index("run") + 1
+            cmd[at:at] = [f"--env={k}={v}" for k, v in extra_env.items()]
         if os.environ.get("SHANJIE_PRELOAD"):
             env["LD_PRELOAD"] = os.environ["SHANJIE_PRELOAD"]
         self.process = subprocess.Popen(
@@ -670,10 +681,254 @@ def t16(r, bus, log):
         r.equal("結束碼", fx.stop(), 0)
 
 
-TESTS = {"1": t1, "2": t2, "3": t3, "4": t4, "5": t5, "6": t6, "7": t7, "8": t8, "9": t9, "10": t10, "11": t11, "12": t12, "15": t15}
+# ---- 選字學習、前文、自動空白、聯想列等 100 ms（docs/linux-port-plan.md §1.10–§1.12） ----
+
+LEARN_KEYS = "ej/ g4"  # ㄍㄨㄥ ㄕˋ：沒學過是「公視」，選過「攻勢」之後第一名變「攻勢」（用 learnprobe 在核心上試過）
+LEARN_DEFAULT, LEARN_WORD = "公視", "攻勢"
+CONTEXT_TEXT = "敵軍發動"  # 帶這段前文時 LEARN_KEYS 是「攻勢」（ctxprobe 試過）
+LEARNING_URI = "fcitx://config/addon/shanjie/learning"
 
 
-STANDALONE = {"14": t14, "16": t16}  # 自己起停 fcitx5 的測試
+def type_commit(c, keys):
+    c.type(keys)
+    c.key(KEY_RETURN)
+    return c.commits[-1] if c.commits else None
+
+
+def pick_word(c, keys, word):
+    """打讀音、游標移到開頭、開候選窗，用數字鍵選 word，再按 Enter 送出。"""
+    c.type(keys)
+    c.key(KEY_HOME)
+    c.key(KEY_DOWN)
+    texts = c.texts()
+    if word not in texts:
+        c.key(KEY_ESCAPE)
+        c.key(KEY_ESCAPE)
+        return f"候選裡沒有 {word}：{texts}"
+    c.key(ord(str(texts.index(word) + 1)))
+    c.key(KEY_RETURN)
+    return c.commits[-1] if c.commits else None
+
+
+def learning_state(fx):
+    value, _desc = fx.controller.GetConfig(LEARNING_URI)
+    return {str(k): str(v) for k, v in value.items()}
+
+
+def learning_dir():
+    return os.path.join(os.environ["XDG_DATA_HOME"], "fcitx5", "shanjie", "learning")
+
+
+def t17(r, bus, log):
+    """選字學習：選過的詞排前面、密碼欄與關掉時不學、忘記、重啟後還在、重建引擎不蓋掉、清除、開不了檔。"""
+    global CONTROLLER
+    print("17. 選字學習")
+    shutil.rmtree(learning_dir(), ignore_errors=True)
+    fx = Fcitx(bus, log)
+    CONTROLLER = fx.controller
+    try:
+        c = fresh(bus)
+        wait_loaded(c)
+        r.equal("預設：選字學習開", str(get_conf(fx).get("Learning")), "True")
+        r.equal("選字記憶檔已開啟", learning_state(fx).get("OpenOk"), "True")
+
+        set_conf(fx, Learning=False)
+        r.equal("關掉時選「攻勢」", pick_word(c, LEARN_KEYS, LEARN_WORD), LEARN_WORD)
+        r.equal("關掉時不學", type_commit(c, LEARN_KEYS), LEARN_DEFAULT)
+        set_conf(fx, Learning=True)
+
+        p = fresh(bus, caps=CAP_PREEDIT | CAP_SENSITIVE | BASE_CAPS)
+        r.equal("密碼欄選「攻勢」", pick_word(p, LEARN_KEYS, LEARN_WORD), LEARN_WORD)
+        p.destroy()
+        c = fresh(bus)
+        r.equal("密碼欄不學", type_commit(c, LEARN_KEYS), LEARN_DEFAULT)
+
+        r.equal("選「攻勢」", pick_word(c, LEARN_KEYS, LEARN_WORD), LEARN_WORD)
+        r.equal("學過之後第一名是「攻勢」", type_commit(c, LEARN_KEYS), LEARN_WORD)
+        tsv = os.path.join(learning_dir(), "learning.tsv")
+        r.check("寫進 learning.tsv", os.path.exists(tsv) and LEARN_WORD in open(tsv, errors="replace").read(), tsv)
+
+        c.type(LEARN_KEYS)
+        c.key(KEY_HOME)
+        c.key(KEY_DOWN)
+        r.equal("候選窗第一個是學過的詞", c.texts()[:1], [LEARN_WORD])
+        r.check("Ctrl+Backspace 被吃掉（忘記）", c.key(KEY_BACKSPACE, STATE_CTRL))
+        c.key(KEY_ESCAPE)
+        c.key(KEY_ESCAPE)
+        r.equal("忘記之後回到「公視」", type_commit(c, LEARN_KEYS), LEARN_DEFAULT)
+
+        pick_word(c, LEARN_KEYS, LEARN_WORD)
+        swapped = log_count(log, "engine swapped")
+        set_conf(fx, PackQuotes=True)  # 換詞包：新引擎換上時才開檔
+        wait_log(log, "engine rebuilt in", log_count(log, "engine rebuilt in") + 1)
+        c.type("su3")  # 按鍵時換上新引擎
+        c.key(KEY_ESCAPE)
+        c.key(KEY_ESCAPE)
+        r.equal("換上新引擎", log_count(log, "engine swapped"), swapped + 1)
+        r.equal("換引擎之後還記得", type_commit(c, LEARN_KEYS), LEARN_WORD)
+        set_conf(fx, PackQuotes=False)
+        c.destroy()
+    finally:
+        r.equal("結束碼", fx.stop(), 0)
+
+    fx = Fcitx(bus, log)
+    CONTROLLER = fx.controller
+    try:
+        c = fresh(bus)
+        wait_loaded(c)
+        c.type("su3")  # 讓 fcitx5 處理完設定改動造成的重建
+        c.key(KEY_ESCAPE)
+        r.equal("重啟後還記得", type_commit(c, LEARN_KEYS), LEARN_WORD)
+        code, out, err = run_settings("--clear-learning")
+        r.check("設定程式清除選字記憶", code == 0 and "已清除" in out, (out + err)[-200:])
+        r.equal("清除的回傳碼", learning_state(fx).get("LastClearRc"), "0")
+        r.equal("清除之後回到「公視」", type_commit(c, LEARN_KEYS), LEARN_DEFAULT)
+        c.destroy()
+    finally:
+        r.equal("結束碼", fx.stop(), 0)
+
+    shutil.rmtree(learning_dir(), ignore_errors=True)
+    os.makedirs(os.path.dirname(learning_dir()), exist_ok=True)
+    open(learning_dir(), "w").close()  # 路徑是一般檔案：開不了
+    fx = Fcitx(bus, log)
+    CONTROLLER = fx.controller
+    try:
+        c = fresh(bus)
+        wait_loaded(c)
+        r.equal("開不了檔：OpenOk", learning_state(fx).get("OpenOk"), "False")
+        code, out, _err = run_settings("--learning")
+        r.check("設定程式顯示無法存檔", "無法存檔" in out, out[-200:])
+        r.equal("開不了檔也照常打字", type_commit(c, "su3"), "你")
+        c.destroy()
+    finally:
+        r.equal("結束碼", fx.stop(), 0)
+        os.remove(learning_dir())
+
+
+def t18(r, bus, log):
+    """聯想列等 100 ms：用只給測試的延遲讓背景工作變慢。"""
+    global CONTROLLER
+    print("18. 聯想列等 100 ms")
+    fx = Fcitx(bus, log, extra_env={"SHANJIE_TEST_PRED_DELAY_MS": "500"})
+    CONTROLLER = fx.controller
+    try:
+        c = fresh(bus)
+        wait_loaded(c)
+        c.type("su3")
+        c.settle(0.8)
+        row = c.texts()
+        r.check("聯想列出現", len(row) > 0, str(row[:3]))
+        mark = len(c.candidate_history)
+        c.key(ord("c"), settle=0.03)
+        # 看這一鍵畫出來的第一次更新，不看牆上時間：機器忙的時候 100 ms 計時可能已經先到。
+        after = c.candidate_history[mark:mark + 1]
+        r.equal("新的還在算：舊的照樣顯示", after, [row])
+        before = c.preedit
+        c.ic.SelectCandidate(0)
+        c.settle(0.02)
+        r.equal("新的還在算：點了不送", c.preedit, before)
+        c.settle(0.15)
+        r.equal("超過 100 ms：收起來", c.texts(), [])
+        r.equal("組字留著", c.preedit, before)
+        c.key(ord("l"))
+        c.key(ord("3"))
+        c.settle(0.8)
+        r.check("新的算好：顯示新的聯想列", len(c.texts()) > 0 and c.texts() != row, str(c.texts()[:3]))
+        c.key(KEY_ESCAPE)
+        c.key(KEY_ESCAPE)
+        c.destroy()
+    finally:
+        r.equal("結束碼", fx.stop(), 0)
+
+    fx = Fcitx(bus, log, extra_env={"SHANJIE_TEST_PRED_DELAY_MS": "30"})
+    CONTROLLER = fx.controller
+    try:
+        c = fresh(bus)
+        wait_loaded(c)
+        c.type("su3")
+        c.settle(0.5)
+        r.check("聯想列出現", len(c.texts()) > 0, str(c.texts()[:3]))
+        c.candidate_history.clear()
+        c.type("cl3", settle=0.01)
+        c.settle(0.5)
+        shown = [h for h in c.candidate_history]
+        if os.environ.get("SHANJIE_PRELOAD"):
+            # ASan／TSan 下慢好幾倍，30 ms 的工作會超過 100 ms，照設計就會收起來；這一項只在一般建置下檢查。
+            print(f"     （sanitizer 建置，不檢查時間：{shown[:6]}）")
+        else:
+            r.check("新的在 100 ms 內算好：中間沒有閃掉", shown and all(len(h) > 0 for h in shown), str(shown[:6]))
+        c.key(KEY_ESCAPE)
+        c.key(KEY_ESCAPE)
+        c.destroy()
+    finally:
+        r.equal("結束碼", fx.stop(), 0)
+
+
+def t19(r, bus, fx, log):
+    print("19. 前文")
+    caps = CAP_PREEDIT | CAP_SURROUNDING_TEXT | BASE_CAPS
+    c = fresh(bus, caps=caps)
+    r.equal("沒有前文", type_commit(c, LEARN_KEYS), LEARN_DEFAULT)
+    c.ic.SetSurroundingText(CONTEXT_TEXT, dbus.UInt32(4), dbus.UInt32(4))
+    c.settle(0.1)
+    r.equal(f"前文「{CONTEXT_TEXT}」", type_commit(c, LEARN_KEYS), LEARN_WORD)
+    r.equal("送出後客戶端還沒回報新前文：不用舊的", type_commit(c, LEARN_KEYS), LEARN_DEFAULT)
+    c.ic.SetSurroundingText(CONTEXT_TEXT, dbus.UInt32(4), dbus.UInt32(4))
+    c.settle(0.1)
+    r.equal("回報之後又用", type_commit(c, LEARN_KEYS), LEARN_WORD)
+    c.ic.SetSurroundingText(CONTEXT_TEXT + "\n", dbus.UInt32(5), dbus.UInt32(5))
+    c.settle(0.1)
+    r.equal("換行之後不算前文", type_commit(c, LEARN_KEYS), LEARN_DEFAULT)
+    c.destroy()
+    p = fresh(bus, caps=CAP_PREEDIT | CAP_SENSITIVE | CAP_SURROUNDING_TEXT | BASE_CAPS)
+    p.ic.SetSurroundingText(CONTEXT_TEXT, dbus.UInt32(4), dbus.UInt32(4))
+    p.settle(0.1)
+    r.equal("密碼欄不用前文", type_commit(p, LEARN_KEYS), LEARN_DEFAULT)
+    p.destroy()
+
+
+def t20(r, bus, fx, log):
+    print("20. 中英文之間自動加空格")
+    set_conf(fx, CJKSpacing=True)
+    try:
+        c = fresh(bus)
+        type_commit(c, "su3")
+        c.key(ord("G"), STATE_SHIFT)
+        c.key(KEY_RETURN)
+        type_commit(c, "su3")
+        r.equal("中文、英文、中文之間加空格", c.commits, ["你", " G", " 你"])
+        c.key(KEY_LEFT)  # 放行的移動鍵：不知道游標前面是什麼了
+        c.key(ord("G"), STATE_SHIFT)
+        c.key(KEY_RETURN)
+        r.equal("移動游標之後不加", c.commits[-1:], ["G"])
+        c.destroy()
+        c = fresh(bus, caps=CAP_PREEDIT | CAP_SURROUNDING_TEXT | BASE_CAPS)
+        c.ic.SetSurroundingText("中文", dbus.UInt32(2), dbus.UInt32(2))
+        c.settle(0.1)
+        c.key(ord("G"), STATE_SHIFT)
+        c.key(KEY_RETURN)
+        r.equal("前文最後是漢字：英文前面加空格", c.commits, [" G"])
+        c.destroy()
+        p = fresh(bus, caps=CAP_PREEDIT | CAP_SENSITIVE | BASE_CAPS)
+        type_commit(p, "su3")
+        p.key(ord("G"), STATE_SHIFT)
+        p.key(KEY_RETURN)
+        r.equal("密碼欄不加", p.commits, ["你", "G"])
+        p.destroy()
+    finally:
+        set_conf(fx, CJKSpacing=False)
+    c = fresh(bus)
+    type_commit(c, "su3")
+    c.key(ord("G"), STATE_SHIFT)
+    c.key(KEY_RETURN)
+    r.equal("關著時不加", c.commits, ["你", "G"])
+    c.destroy()
+
+
+TESTS = {"1": t1, "2": t2, "3": t3, "4": t4, "5": t5, "6": t6, "7": t7, "8": t8, "9": t9, "10": t10, "11": t11, "12": t12, "15": t15, "19": t19, "20": t20}
+
+
+STANDALONE = {"14": t14, "16": t16, "17": t17, "18": t18}  # 自己起停 fcitx5 的測試
 
 
 def main():
@@ -681,7 +936,7 @@ def main():
     bus = dbus.SessionBus()
     log = os.environ["FCITX5_LOG"]
     open(log, "w").close()
-    wanted = sys.argv[1:] or list(TESTS) + ["16"]  # 14 要載入四次，預設不跑
+    wanted = sys.argv[1:] or list(TESTS) + ["16", "17", "18"]  # 14 要載入四次，預設不跑
     r = Report()
     global CONTROLLER
     regular = [k for k in wanted if k in TESTS]
@@ -691,8 +946,10 @@ def main():
         try:
             if "1" not in regular:
                 t1(Report(), bus, fx, log)
+            set_conf(fx, Learning=False)  # 一般測試會選字；不讓學到的東西影響後面的測試（學習在第 17 項測）
             for k in regular:
                 TESTS[k](r, bus, fx, log)
+            set_conf(fx, Learning=True)
         finally:
             print(f"fcitx5 結束碼 {fx.stop()}")
     for k in wanted:

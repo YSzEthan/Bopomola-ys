@@ -198,13 +198,111 @@ Linux 做不到，2026-12-07 在 KDE Wayland（SteamOS）上用 `Controller1.Deb
   4. `engine_free`。
 - `EventDispatcher`（fcitx5 5.1.7 的 `eventdispatcher.h`）：`attach` 和 `detach` 要在主執行緒呼叫，`schedule` 可以跨執行緒呼叫。
 
-### 1.9 先不做（上游有，最小可用版不做）
+### 1.9 不做（上游有）
 
-1. 左側上下文（`set_left_context`）、選字學習（`learning_open`），以及學習的隱私閘門。
-2. Shift 單按切換英數（左、右或兩側；每個程式各自記住）、模式提示。
-3. 預測列的 100 ms 停留、瀏覽器第一個音節不顯示預測、中英之間自動補空白。
-4. 設定程式，以及改設定時重建引擎（新引擎先放著，等組字結束才換）。
-5. 用實體鍵位決定 `ch`。
+1. Shift 單按切換英數：用 Fcitx5 內建的左 Shift 切換輸入法。它會先送出組字，打英文也不經過善解。
+2. 瀏覽器第一個音節不顯示預測：要知道程式名稱，Linux 拿不到（§1.7）。
+3. 直排 3×9 展開：Fcitx5 的候選面板畫不出網格（§1.4）。
+4. 用實體鍵位決定 `ch`。
+5. 「不要備份選字記憶」：Linux 沒有統一的備份排除旗標。
+
+### 1.10 選字學習與前文
+
+出處：`docs/spec/learning.md` §2.2、§3.1、§9.2、§10、§11；`docs/spec/privacy.md` §5.1；`shanjie.h:463-578`；Windows `engine.rs:971-987`、`windows/tip/src/leftctx.rs:95-167`、`doc.rs:261`。
+
+**開檔**
+
+- 引擎開始使用時，在主執行緒呼叫 `install()`，依序做三件事：
+  1. `learning_open`。
+  2. `set_learning(0)`。
+  3. 執行排隊中的清除。
+- 呼叫時機：第一次載入完成，以及換上新引擎時，跟 Windows 的 `swap_engine_locked` 一樣。
+- 還沒換上的引擎不開檔。這樣舊引擎繼續寫的東西不會被新引擎第一次的整檔重寫蓋掉，清除也只要處理正在用的引擎。
+- 資料夾：Fcitx5 使用者資料目錄（`StandardPath` 的 `PkgData`）底下的 `shanjie/learning`，由核心自己建（0700）。flatpak 版的位置在 `~/.var/app/org.fcitx.Fcitx5/data/fcitx5/shanjie/learning`。
+- 開檔失敗：記在記憶體裡，照常打字；設定程式顯示「無法存檔」。
+
+**隱私閘門**
+
+- 每次 `key`、`pick` 之前呼叫 `set_learning`。值是 1 的條件：設定「選字學習」開著，而且不是 `PasswordOrSensitive` 欄位。
+- 組字結束、換擁有者、核心回錯時，呼叫 `set_learning(0)`。
+- **跟上游不同**：上游在認不出 App 時不學。Linux 上 Fcitx5 一律認不出程式（§1.7），照擋就等於永遠不學，所以只擋密碼欄（使用者決定，2026-12-07）。
+- 設定「選字學習」關掉時只停止學新的，已經學過的照樣用（`set_learning_read` 維持 1）。
+
+**前文**
+
+- 只在可能開始組字的鍵之前送：不在組字中、字元鍵、修飾鍵是 0 或只有 Shift（CapsLock 不算）。第 2 鍵以後不送。
+- 來源是 `surroundingText()`，要客戶端有 `SurroundingText` 能力而且 `isValid()`。下面兩種情況送 NULL：
+  - 密碼欄。
+  - 前文過期：我們送出字之後，Fcitx5 不會自己更新（`inputcontext.cpp:416-424`），要等客戶端送來 `InputContextSurroundingTextUpdated` 才算新鮮。換輸入框也算新鮮。
+- 取法：
+  1. 從游標或選取範圍的起點往前取，單位是 Fcitx5 的字元，不是 UTF-16。
+  2. 最多 256 個字元，被截斷時丟掉開頭的組合記號。
+  3. 斷在最後一個換行、NUL 或 U+FFFC 之後。
+  4. 控制字元換成空白。
+  5. 最多 64 個 scalar。
+- 前文不存檔，也不寫進 log。
+- 終端機：上游對終端機只送最後兩個漢字，Linux 認不出終端機，所以沒有特別處理。終端機多半不提供 surrounding text，這一點沒驗證。
+
+**忘記一個詞**
+
+- 候選窗開著時按 Ctrl+Backspace，送 BACKSPACE 加 COMMAND（`shanjie.h:502-516`）。
+- 照 macOS 的 ⌘⌫ 做。Windows 版沒有忘記鍵（`windows/host/src/startup.rs:203-204`）。
+
+**清除與狀態**
+
+- 外掛的 sub-config `fcitx://config/addon/shanjie/learning`，經 `Controller1` 的 `GetConfig`／`SetConfig` 讀寫。
+  - 不另外開 DBus 物件：外掛是 `OnDemand`，這條路會順便把外掛載入（fcitx5 `dbusmodule.cpp:344`、`410-417`）。
+- 讀取時有三個值：
+  - `OpenOk`
+  - `WriteFailed`（`learning_status` 的 bit0）
+  - `LastClearRc`
+- 寫入 `Clear=True` 時呼叫 `learning_clear`；引擎還沒載好就排隊，等 `install()` 時再清。
+- 設定程式：「選字」頁的「選字記憶」區塊。
+  - 「清除選字記憶…」會先確認。失敗時照實顯示回傳碼，不假裝成功。
+  - 命令列有 `--learning`、`--clear-learning`。
+
+**量測**
+
+- 在 mint-dev 的 NVMe 家目錄上，用 learntime 試驗程式直接呼叫核心：第一次送出（整檔重寫加 fsync）花 2.24 ms，之後每次約 0.1 ms。
+- 這是只有幾筆紀錄的小檔案；檔案很大時整檔重寫要多久，沒量。
+
+### 1.11 中英文之間自動加空格
+
+出處：`docs/spec/english-mixed.md` §9；Windows `windows/tip/src/cjk_spacing.rs`。
+
+- 設定「中英文之間自動加空格」，預設關。
+- 所有送出都走 `commitText()`。在漢字和 `A-Za-z0-9` 相鄰的地方插空白，開頭也跟上一個字比，照 `cjk_spacing.rs` 的 `apply_str`。密碼欄不插。
+- 上一個字（`lastKind_`）照 Windows，記在記憶體：
+  - 送出後：設成送出文字的最後一個字。
+  - 放行的鍵：照 `passthrough_next_kind`（開著 CapsLock 一樣算）。英數字是 ASCII；空白和標點是「其他」；方向鍵等其他鍵是「未知」。
+  - 下面這些情況設成「未知」：
+    - 換擁有者
+    - 失去焦點
+    - 客戶端 Reset
+    - 點組字區
+    - 核心回錯
+- 開始組字時讀到新鮮的前文，就用它的最後一個字（照 macOS）；前文是空的（行首、空欄位）就當成「其他」，不補空白。這樣滑鼠點到別處之後也對，前提是程式有回報前文。
+- **跟上游不同**：上游不對終端機、Vim 編輯器、密碼管理器套用。Linux 認不出程式，所以開了之後所有程式都會套用，連終端機也是。
+- 失去焦點時 Fcitx5 自己送出的組字不經過我們（`instance.cpp:1044-1047`），那一段不會插空白。
+
+### 1.12 聯想列等 100 ms
+
+出處：`docs/spec/macos-shell.md` §14.3；Windows `windows/tip/src/poll.rs:22`、`:176-199`。
+
+- 按鍵的輸出一律不帶聯想列（`shanjie.h:663-666`），所以要在 `render` 自己保留舊的聯想列，不然每按一鍵就閃掉。
+- 舊的聯想列照樣顯示的條件：
+  - 輸出沒有候選；
+  - 不是候選窗；
+  - 沒有英文提示；
+  - 不是密碼欄；
+  - `pred_pending == 1`；
+  - 原本有被動聯想列。
+- 等的時候點舊的聯想列不送（原本的 `pick()` 就會擋）。
+- 超過 100 ms 還沒有新結果：收起聯想列，組字留著。
+- 計時器的精確度設 1 ms。設 0 會用 sd-event 的預設精確度，實測晚到 220 ms 才觸發。
+- 組字結束、換擁有者、核心回錯、換引擎時，計時器取消。
+- 測試用的環境變數 `SHANJIE_TEST_PRED_DELAY_MS` 會讓背景工作變慢，只給第 18 項測試用。
+- 已知：送出後下一個字開始組字時呼叫 `set_left_context`，核心會在主執行緒上把欠著的聯想列算完（`shanjie.h` set_pred_async 的說明列了這個呼叫）。結果是對的，只是打很快時，這一次聯想列不是在背景算。
 
 ## 2. 從 fcitx5-vanguard 重用的部分
 
@@ -254,6 +352,28 @@ DBus 測試項目：
 13. （拿掉：聊天／書面固定書面，見 §1.7。）
 14. 卸載測試：在載入途中、以及打字中有背景工作正在跑時，各結束 fcitx5 一次。用 ASan 和 TSan 各編一次外掛跑這兩個情境，不能有洩漏或資料競爭的報告。
 15. 點組字區（`InvokeAction`）送出剛好一次；用 Ctrl+Alt+P 在組字途中關掉或打開內嵌組字後失去焦點，送出剛好一次（審查後加的回歸測試；修正前的外掛兩項都送兩次）。
+16. 設定（見第 6 步）。
+17. 選字學習（§1.10）。例子是 `ej/ g4`：沒學過是「公視」，選過一次「攻勢」之後第一名是「攻勢」（先用試驗程式直接呼叫核心確認過）。測試項目：
+    - 關掉設定時不學、密碼欄不學。
+    - 寫進 `learning.tsv`。
+    - Ctrl+Backspace 忘記這個詞。
+    - 換詞包、換上新引擎之後還記得。
+    - 重啟之後還記得。
+    - 用設定程式清除後回到「公視」，`LastClearRc` 是 0。
+    - 學習路徑是一般檔案時 `OpenOk` 是 false，打字照常。
+18. 聯想列等 100 ms（§1.12）。用 `SHANJIE_TEST_PRED_DELAY_MS` 讓背景工作變慢，測三件事：
+    - 延遲 500 ms 時：新的聯想列還在算，舊的照樣顯示，點了不送；超過 100 ms 收起來，組字留著；新的算好時換上新的。
+    - 延遲 30 ms 時：中間沒有閃掉。ASan／TSan 下會慢好幾倍，這一項只在一般建置檢查。
+19. 前文（§1.10），前文用 `SetSurroundingText` 送：
+    - 前文「敵軍發動」時 `ej/ g4` 是「攻勢」，沒有前文時是「公視」（先用試驗程式直接呼叫核心確認過）。
+    - 送出後客戶端還沒回報新的前文時不用舊的。
+    - 換行之後的字不算前文。
+    - 密碼欄不用前文。
+20. 中英文之間自動加空格（§1.11）：
+    - 中文、英文、中文之間加空格。
+    - 放行方向鍵之後不加。
+    - 前文最後一個字是漢字時，英文前面加空格。
+    - 密碼欄不加，關著時不加。
 
 ### 第 5 步：量記憶體
 
