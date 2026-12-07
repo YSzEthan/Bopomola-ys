@@ -1,0 +1,59 @@
+name: Linux (unofficial Fcitx5 port)
+
+# 非官方的 Linux 移植，與上游無關（linux/README.md）。
+# 編核心與 Fcitx5 外掛，跑 linux/tests 的 DBus 測試。不上傳任何產物：artifact 裡會有詞庫與模型，
+# 散布前要先確認各項資料的出處標示（docs/linux-port-plan.md §4），還沒做。
+# 上游的 ci.yml 只在 push 到 main 與 PR 時跑、release.yml 只在 v* tag 時跑，所以 push linux-port 只會跑這一個。
+on:
+  push:
+    branches: [linux-port]
+  workflow_dispatch:
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # 與開發用的容器同一版（Ubuntu 24.04，fcitx5 5.1.7）。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake extra-cmake-modules g++ \
+            fcitx5 fcitx5-modules-dev libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev \
+            dbus dbus-daemon python3-dbus python3-gi gir1.2-gtk-4.0 libgtk-4-bin
+
+      # 與上游 ci.yml 同一個 action 與工具鏈版本。
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
+        with:
+          toolchain: 1.97.1
+
+      # 模型不在 git 裡。這個 fork 沒有那些 Release，所以從上游的 Release 下載公開的檔案，再用 data/*.sha256 核對
+      # （上游的 scripts/fetch-models.sh 照原樣用，只把它讀的 repo 換成上游）。
+      - name: Fetch the models from upstream releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: GITHUB_REPOSITORY=Nanako0129/BopoMola scripts/fetch-models.sh
+
+      - name: Stage the core and data
+        run: linux/scripts/stage.sh
+
+      - name: DBus tests
+        run: linux/tests/run.sh
+
+      # 卸載與設定的測試另外用 ASan、TSan 各跑一次（docs/linux-port-plan.md 第 4 步第 14 項）。
+      - name: DBus tests under ASan (14, 16)
+        run: SHANJIE_SANITIZE=address linux/tests/run.sh 14 16
+
+      - name: DBus tests under TSan (14, 16)
+        run: SHANJIE_SANITIZE=thread linux/tests/run.sh 14 16
