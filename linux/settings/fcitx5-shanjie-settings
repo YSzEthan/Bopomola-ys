@@ -20,14 +20,23 @@ CONFIG_URI = "fcitx://config/inputmethod/shanjie"
 APP_ID = "org.fcitx.Fcitx5.Addon.Shanjie.Settings"
 WINDOW_TITLE = "善解注音設定（非官方 Linux 移植）"
 
-# 分頁：(id, 標題, 選項)。外掛的每一個選項都要出現在某一頁（--check 會檢查）。
+# 分頁照上游 macOS 設定視窗（docs/spec/macos-shell.md §9.3）：(id, 標題, [(區塊標題, 選項)])。
+# 上游的選字記憶、診斷頁對應的功能這裡還沒做，所以沒有那兩頁。
+# 外掛的每一個選項都要出現在某一頁（--check 會檢查）。
 PAGES = [
-    ("keys", "按鍵", ["Layout"]),
-    ("smart", "智慧輸入與預測", ["Prediction", "Abbreviation", "Rerank", "RerankLevel", "Demote", "Tone3", "CandidateVertical"]),
-    ("english", "中英混打", ["English", "EnglishKeyOrder", "EnglishReversalGuard", "EnglishOverwrite"]),
-    ("packs", "詞包", ["PackACG", "PackQuotes", "PackIT", "PackMeme", "PackBeauty", "PackMedical"]),
-    ("fuzzy", "模糊輸入", ["FuzzyEnEng", "FuzzyZhZ", "FuzzyChC", "FuzzyShS", "FuzzyAdjacent", "FuzzyOneSymbol"]),
-    ("profile", "聊天／書面", ["ProfileMode"]),
+    ("general", "一般", [
+        ("鍵盤", ["Layout"]),
+        ("聊天／書面", ["ProfileMode"]),
+    ]),
+    ("input", "選字", [
+        ("選字", ["Prediction", "Abbreviation", "English", "EnglishReversalGuard", "EnglishKeyOrder",
+                  "EnglishOverwrite", "Demote", "Rerank", "RerankLevel"]),
+        ("詞包", ["PackACG", "PackQuotes", "PackIT", "PackBeauty", "PackMeme", "PackMedical"]),
+        ("模糊輸入", ["FuzzyEnEng", "FuzzyZhZ", "FuzzyChC", "FuzzyShS", "FuzzyAdjacent", "FuzzyOneSymbol", "Tone3"]),
+    ]),
+    ("appearance", "外觀", [
+        ("候選窗", ["CandidateVertical"]),
+    ]),
 ]
 
 # 說明文字。有引號出處的照上游設定程式的原文（windows/settings-ui、macos）。
@@ -121,7 +130,7 @@ class Fcitx:
 
 def check_pages(options):
     """每個選項都在某一頁、每頁列的都是真的選項。回傳錯誤訊息清單。"""
-    listed = [key for _id, _title, keys in PAGES for key in keys]
+    listed = [key for _id, _title, sections in PAGES for _section, keys in sections for key in keys]
     errors = [f"{key} 沒有放進任何分頁" for key in options if key not in listed]
     errors += [f"分頁裡的 {key} 外掛沒有" for key in listed if key not in options]
     errors += [f"{key} 在分頁裡出現不只一次" for key in set(listed) if listed.count(key) > 1]
@@ -212,7 +221,8 @@ def run_window(arguments):
             self.values = {}
 
             provider = Gtk.CssProvider()
-            provider.load_from_data(b".sj-title { font-weight: bold; } .sj-banner { background: alpha(@error_color, 0.15);"
+            provider.load_from_data(b".sj-title { font-weight: bold; } .sj-section { font-weight: bold; font-size: larger; }"
+                                    b" .sj-banner { background: alpha(@error_color, 0.15);"
                                     b" padding: 8px 16px; } .sj-status { padding: 6px 16px; }")
             Gtk.StyleContext.add_provider_for_display(self.get_display(), provider,
                                                       Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -263,16 +273,22 @@ def run_window(arguments):
             return True
 
         def build_pages(self, options):
-            for page_id, title, keys in PAGES:
-                rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, margin_top=12, margin_bottom=12,
-                                   margin_start=12, margin_end=12, valign=Gtk.Align.START)
-                rows.add_css_class("boxed-list")
-                for key in keys:
-                    if key in options:
-                        self.rows[key] = Row(self, key, options[key])
-                        rows.append(self.rows[key].box)
+            for page_id, title, sections in PAGES:
+                page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12, margin_bottom=12,
+                               margin_start=12, margin_end=12, valign=Gtk.Align.START)
+                for section, keys in sections:
+                    heading = Gtk.Label(label=section, xalign=0, margin_top=6)
+                    heading.add_css_class("sj-section")
+                    page.append(heading)
+                    rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+                    rows.add_css_class("boxed-list")
+                    for key in keys:
+                        if key in options:
+                            self.rows[key] = Row(self, key, options[key])
+                            rows.append(self.rows[key].box)
+                    page.append(rows)
                 scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-                scroller.set_child(rows)
+                scroller.set_child(page)
                 self.stack.add_titled(scroller, page_id, title)
             about = Gtk.Label(xalign=0, yalign=0, wrap=True, use_markup=True, margin_top=18, margin_start=18,
                               margin_end=18)
