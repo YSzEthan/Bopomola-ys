@@ -39,8 +39,12 @@ fi
 export FCITX5_LOG="$T/fcitx5.log"
 export XDG_CONFIG_HOME="$CONF"  # 測試程式用來找沙盒裡的 conf/shanjie.conf
 export XDG_DATA_HOME="$DATA"    # 與選字記憶檔
-export SHANJIE_FCITX5_CMD="env HOME=$FAKE_HOME flatpak run --nosocket=wayland --nosocket=x11 --nosocket=fallback-x11 \
---nosocket=inherit-wayland-socket $MOUNTS --command=fcitx5 $APP"
+# 較舊的 flatpak（例如 Ubuntu 24.04 的 1.14）不認得 inherit-wayland-socket，加了會直接拒絕執行；認得才加。
+NOSOCKETS="--nosocket=wayland --nosocket=x11 --nosocket=fallback-x11"
+if flatpak run --nosocket=inherit-wayland-socket --command=true $APP >/dev/null 2>&1; then
+  NOSOCKETS="$NOSOCKETS --nosocket=inherit-wayland-socket"
+fi
+export SHANJIE_FCITX5_CMD="env HOME=$FAKE_HOME flatpak run $NOSOCKETS $MOUNTS --command=fcitx5 $APP"
 unset DISPLAY WAYLAND_DISPLAY
 echo "受測：flatpak $APP $(flatpak list --app --columns=application,version | awk -v a=$APP '$1==a{print $2}')，外掛 $([ -n "$SHANJIE_FLATPAK_EXTENSION" ] && echo "擴充 org.fcitx.Fcitx5.Addon.Shanjie" || echo "$PREFIX/lib/fcitx5/shanjie.so")"
 STATUS=0
