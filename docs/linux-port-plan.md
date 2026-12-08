@@ -1,4 +1,6 @@
 > 非官方的 Linux 移植，與上游作者無關；問題請回報到這個 fork，不要去問上游。
+>
+> 這份是開發紀錄。現在的行為以 [`docs/spec/linux-fcitx5.md`](spec/linux-fcitx5.md) 為準。
 
 # Linux 移植計畫：把核心接到 Fcitx5
 

@@ -1,4 +1,6 @@
 > 非官方的 Linux 移植評估，與上游作者無關；問題請回報到這個 fork，不要去問上游。
+>
+> 這份是開發紀錄。現在的行為以 [`docs/spec/linux-fcitx5.md`](spec/linux-fcitx5.md) 為準。
 
 # 可行性評估：上游核心在 Linux 上能不能用
 

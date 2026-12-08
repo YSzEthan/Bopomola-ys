@@ -2,9 +2,9 @@
 
 # Fcitx5 外掛（實驗中）
 
-把上游的核心（`core/`，經 `core/include/shanjie.h` 的 C 介面）接到 Fcitx5，做成注音輸入法。設計與每一條行為的依據在 [`docs/linux-port-plan.md`](../docs/linux-port-plan.md)。
+把上游的核心（`core/`，經 `core/include/shanjie.h` 的 C 介面）接到 Fcitx5，做成注音輸入法。規格（現在的行為與每一條的上游出處）在 [`docs/spec/linux-fcitx5.md`](../docs/spec/linux-fcitx5.md)；開發紀錄在 [`docs/linux-port-plan.md`](../docs/linux-port-plan.md)。
 
-可以打注音、選字、送出，語意校正與聯想列在背景算；有設定（Fcitx5 設定視窗裡輸入法旁的齒輪，或獨立的設定程式 `settings/fcitx5-shanjie-settings`）。有選字學習與前文、中英文之間自動加空格、聯想列等 100 ms（計畫 §1.10–§1.12）。單按 Shift 切換等不做（計畫 §1.9）。終端機裡看不到組字時，按 Fcitx5 內建的 Ctrl+Alt+P，組字就會改畫在候選窗上。
+可以打注音、選字、送出，語意校正與聯想列在背景算；有設定（Fcitx5 設定視窗裡輸入法旁的齒輪，或獨立的設定程式 `settings/fcitx5-shanjie-settings`）。有選字學習與前文、中英文之間自動加空格、聯想列等 100 ms（規格 §3.9–§3.11）。單按 Shift 切換等不做（規格 §9.1）。終端機裡看不到組字時，按 Fcitx5 內建的 Ctrl+Alt+P，組字就會改畫在候選窗上。
 
 ## 安裝
 
@@ -95,8 +95,8 @@ linux/tests/run-flatpak.sh        # 在主機上：flatpak 版 Fcitx5 的沙盒
 - 版本號只寫在 `addon/CMakeLists.txt` 的 `project()`；裝出去的登記檔在建置時補上 `Version=`。
 - CI（`.github/workflows/linux.yml`）每次 push 都跑測試；改到打包相關的檔、手動執行、或推 tag 時，另外做 deb 與 flatpak 擴充，裝起來再測一次。
 - 發版：把版本號改好後推 `linux-v<版本>` 的 tag（例如 `linux-v0.1.0`），CI 做完會把 deb 與 flatpak 放上 GitHub Release。tag 不用 `v` 開頭：那會觸發上游給 macOS 與 Windows 發版的 `release.yml`。
-- 第一次發版之前，要先確認各項資料的出處標示（`packaging/deb/copyright.in`、計畫 §4）。
+- 附上的授權檔與出處標示見 `packaging/deb/copyright.in` 與規格 §7.3。
 
 ## 授權
 
-外掛程式碼與上游同樣是 Apache-2.0。詞庫與模型各有授權（見 [`LICENSES/data.md`](../LICENSES/data.md)），`stage.sh` 會把需要附的授權檔放進 `share/fcitx5-shanjie/LICENSES/`。散布前的完整清單見計畫 §4，還沒定案。
+外掛程式碼與上游同樣是 Apache-2.0。詞庫與模型各有授權（見 [`LICENSES/data.md`](../LICENSES/data.md)），`stage.sh` 會把需要附的授權檔放進 `share/fcitx5-shanjie/LICENSES/`。完整清單見規格 §7.3。
