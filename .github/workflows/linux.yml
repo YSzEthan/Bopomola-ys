@@ -4,7 +4,7 @@ name: Linux (unofficial Fcitx5 port)
 #
 # 每次 push 到 linux-port：編核心與外掛，跑 DBus 測試。
 # 下面三種情況另外做 deb 與 flatpak 擴充，裝起來再跑一次測試：
-#   - 這次 push 改到打包相關的檔（linux/packaging/、linux/addon/CMakeLists.txt、這個檔）
+#   - 這次 push 改到打包相關的檔（linux/packaging/、linux/scripts/stage.sh、linux/addon/CMakeLists.txt、這個檔）
 #   - 手動執行（發版前先試一次）
 #   - 推 linux-v<版本> 的 tag：做完才把 deb 與 flatpak 放上 GitHub Release
 # 平常不上傳任何產物：產物裡有詞庫與模型，算散布。
@@ -60,7 +60,7 @@ jobs:
           # 新分支（before 全是 0）或 force push 後比不到：照做。
           elif [[ "$BEFORE" =~ ^0*$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             package=true
-          elif git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qE '^(linux/packaging/|linux/addon/CMakeLists\.txt$|\.github/workflows/linux\.yml$)'; then
+          elif git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qE '^(linux/packaging/|linux/scripts/stage\.sh$|linux/addon/CMakeLists\.txt$|\.github/workflows/linux\.yml$)'; then
             package=true
           fi
           echo "package=$package" >> "$GITHUB_OUTPUT"

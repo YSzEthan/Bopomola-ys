@@ -407,7 +407,7 @@ DBus 測試項目：
   1. 在 Ubuntu 24.04 裝 fcitx5 開發檔、GTK 4（含 `gtk4-broadwayd`）、python3-dbus；Rust 用上游 `ci.yml` 的同一版 1.97.1。
   2. 抓模型：照原樣用上游的 `scripts/fetch-models.sh`，只把它讀的 repo 換成上游 `Nanako0129/BopoMola`（fork 沒有那些 Release），下載後用 `data/*.sha256` 核對。
   3. `linux/scripts/stage.sh`，再跑 `linux/tests/run.sh` 的全部 DBus 測試；第 14、16 項另外用 ASan、TSan 各跑一次。
-- 只在要打包時做（使用者決定不必每次都做，2026-12-08）：這次 push 改到 `linux/packaging/`、`linux/addon/CMakeLists.txt` 或這個 workflow，或手動執行，或推 tag。
+- 只在要打包時做（使用者決定不必每次都做，2026-12-08）：這次 push 改到 `linux/packaging/`、`linux/scripts/stage.sh`、`linux/addon/CMakeLists.txt` 或這個 workflow，或手動執行，或推 tag。
   1. `linux/packaging/deb/build-deb.sh` 做 deb，用 `apt-get install` 裝起來，`SHANJIE_INSTALLED=1 run.sh` 測裝在 `/usr` 的外掛。
   2. `flatpak-builder` 用 `linux/packaging/flatpak/org.fcitx.Fcitx5.Addon.Shanjie.yaml` 建擴充；SDK 版本跟著 flathub 上的 Fcitx5。KDE SDK 沒有 Rust，所以核心用前面 `stage.sh` 編好的 `libcore.a`。
   3. 把擴充裝進 flatpak 版 Fcitx5，`SHANJIE_FLATPAK_EXTENSION=1 run-flatpak.sh` 在沙盒裡跑測試。
@@ -426,9 +426,12 @@ DBus 測試項目：
 - `name-suggestion-index-BSD-3-Clause.txt`
 - 兩份 MOE 使用說明（要整份保留）
 - `colloquial-attribution.tsv`
-- `CC-BY-SA-4.0-attribution.txt`（含醫療詞包那一段）。Linux 版再多加兩段：
-  - 靜態連結的 Rust 標準函式庫
+- `CC-BY-SA-4.0-attribution.txt`（含醫療詞包那一段）：`stage.sh` 從 `scripts/build-app.sh` 原樣抽出，跟 macOS App 的那一份逐位元組相同（2026-12-08 比對過），上游改了就跟著改。Linux 版在最後多加一段：
   - 非官方聲明
+  - 靜態連結的 Rust 標準函式庫（MIT OR Apache-2.0）；核心沒有其他第三方 crate（`core/Cargo.toml` 沒有 dependencies）
+- 不附 `Sparkle-MIT.txt`：那是 macOS 版自動更新框架的授權，Linux 版沒用到。
+- 醫學詞包照 macOS 版附上、預設關。
+- 出處清單使用者確認過（2026-12-08）。
 
 ## 5. 還沒驗證的事
 

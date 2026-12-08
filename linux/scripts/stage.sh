@@ -58,5 +58,27 @@ cp LICENSES/McBopomofo-MIT.txt LICENSES/data.md LICENSES/name-suggestion-index-B
    LICENSES/MOE-dict-revised-terms.txt LICENSES/MOE-dict-concised-terms.txt "$SHARE/LICENSES/"
 cp data/lm/colloquial-attribution.tsv "$SHARE/LICENSES/"
 
+# CC BY-SA 資料的逐檔署名：跟 macOS App 同一份文字（scripts/build-app.sh 的 CC-BY-SA-4.0-attribution.txt），
+# 從 build-app.sh 原樣抽出，所以上游改了這裡就跟著改；上游檔案不動。順序照 build-app.sh：
+# 第一段、name-suggestion-index 全文、醫學詞包那一段。最後加 Linux 版自己的兩段。
+ATTR="$SHARE/LICENSES/CC-BY-SA-4.0-attribution.txt"
+heredoc() {  # heredoc <開頭那一行>：印出 build-app.sh 裡從這一行之後到 EOF 之前的內容
+  awk -v start="$1" 'index($0, start) == 1 { on = 1; n++; next } on && $0 == "EOF" { on = 0; next } on { print } END { exit n != 1 }' scripts/build-app.sh
+}
+{
+  heredoc "cat > \"\$RES/LICENSES/CC-BY-SA-4.0-attribution.txt\" <<'EOF'"
+  cat LICENSES/name-suggestion-index-BSD-3-Clause.txt
+  heredoc "cat >> \"\$RES/LICENSES/CC-BY-SA-4.0-attribution.txt\" <<'EOF'"
+  cat <<'EOF'
+
+Linux port: this package is an unofficial Linux (Fcitx5) port of Shanjie Zhuyin (BopoMola), unrelated to the upstream
+  author. Report problems to https://github.com/YSzEthan/fcitx5-shanjie-ys , not upstream.
+  The Fcitx5 addon (shanjie.so) statically links the core and the Rust standard library
+  (https://github.com/rust-lang/rust ), which is licensed under MIT OR Apache-2.0.
+EOF
+} > "$ATTR" || fail "從 scripts/build-app.sh 抽不出 CC-BY-SA-4.0-attribution.txt 的文字（上游改了寫法？）"
+grep -q "^packs/medical-add.tsv" "$ATTR" && grep -q "^overlay-add.tsv: built from" "$ATTR" \
+  || fail "$ATTR 的內容不完整"
+
 echo "stage: $STAGE"
 du -sh "$STAGE/lib/libcore.a" "$SHARE"

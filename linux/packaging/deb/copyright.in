@@ -22,4 +22,5 @@ Rust 標準函式庫（靜態連結進外掛）
   - BSD-3-Clause：name-suggestion-index（@LICENSES@/name-suggestion-index-BSD-3-Clause.txt）
   - 政府資料開放授權條款：國家教育研究院、衛生福利部食品藥物管理署的資料
   - CC0 1.0：部分手寫的表
+  CC BY-SA 4.0 各檔的署名全文（與 macOS App 附的同一份）：@LICENSES@/CC-BY-SA-4.0-attribution.txt
   常談表的逐句來源：@LICENSES@/colloquial-attribution.tsv
