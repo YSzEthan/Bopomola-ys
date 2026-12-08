@@ -6,6 +6,54 @@
 
 可以打注音、選字、送出，語意校正與聯想列在背景算；有設定（Fcitx5 設定視窗裡輸入法旁的齒輪，或獨立的設定程式 `settings/fcitx5-shanjie-settings`）。有選字學習與前文、中英文之間自動加空格、聯想列等 100 ms（計畫 §1.10–§1.12）。單按 Shift 切換等不做（計畫 §1.9）。終端機裡看不到組字時，按 Fcitx5 內建的 Ctrl+Alt+P，組字就會改畫在候選窗上。
 
+## 安裝
+
+到 [Releases](https://github.com/YSzEthan/fcitx5-shanjie-ys/releases) 下載 `linux-v` 開頭那一版的檔案。只有 x86_64。
+
+**deb**（Debian、Ubuntu 24.04 以後、Linux Mint 22 以後；用系統的 Fcitx5 5.1 以上）
+
+```sh
+sudo apt install ./fcitx5-shanjie_<版本>-1_amd64.deb
+```
+
+**flatpak**（用 flathub 的 Fcitx5，`org.fcitx.Fcitx5`；例如 SteamOS）
+
+```sh
+flatpak install --user ./fcitx5-shanjie-<版本>-x86_64.flatpak
+```
+
+裝好後：
+
+1. 重新啟動 Fcitx5。
+2. 到 Fcitx5 設定把「善解注音（非官方移植）」加進輸入法清單。
+
+**設定**
+
+- 兩種都可以在 Fcitx5 設定視窗裡，按輸入法旁的齒輪改。
+- deb 另外會在應用程式選單放「善解注音設定（非官方移植）」，就是 `fcitx5-shanjie-settings`。
+- flatpak 版的設定程式裝在擴充裡，但沙盒裡沒有 GTK 4 的 Python 綁定，所以要用主機的 python3 執行。主機要有 PyGObject 與 GTK 4.10 以上。
+  - 直接執行：
+
+    ```sh
+    /usr/bin/python3 "$(flatpak info --show-location org.fcitx.Fcitx5.Addon.Shanjie)/files/bin/fcitx5-shanjie-settings"
+    ```
+
+  - 想放進應用程式選單（擴充沒辦法自己放）：
+
+    ```sh
+    D="$(flatpak info --show-location org.fcitx.Fcitx5.Addon.Shanjie | sed 's|/[0-9a-f]*$|/active|')/files"
+    sed "s|^Exec=.*|Exec=/usr/bin/python3 $D/bin/fcitx5-shanjie-settings|" \
+      "$D/share/applications/org.fcitx.Fcitx5.Addon.Shanjie.Settings.desktop" \
+      > ~/.local/share/applications/org.fcitx.Fcitx5.Addon.Shanjie.Settings.desktop
+    ```
+
+    用 `active` 這個路徑，更新擴充之後選單照樣指到新版。
+
+**移除**：`sudo apt remove fcitx5-shanjie`，或 `flatpak uninstall org.fcitx.Fcitx5.Addon.Shanjie`。
+
+- 設定存在 Fcitx5 的 `conf/shanjie.conf`，選字記憶在 Fcitx5 資料目錄的 `fcitx5/shanjie/learning/`。兩者都不會跟著移除。
+- flatpak 版的這兩個都在 `~/.var/app/org.fcitx.Fcitx5/` 底下。
+
 ## 目錄
 
 | 路徑 | 內容 |
