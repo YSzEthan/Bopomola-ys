@@ -91,7 +91,7 @@ jobs:
       - name: DBus tests
         run: linux/tests/run.sh
 
-      # 卸載與設定的測試另外用 ASan、TSan 各跑一次（docs/linux-port-plan.md 第 4 步第 14 項）。
+      # 卸載與設定的測試另外用 ASan、TSan 各跑一次（docs/spec/linux-fcitx5.md §8.1 第 14 項）。
       - name: DBus tests under ASan (14, 16, 22)
         run: SHANJIE_SANITIZE=address linux/tests/run.sh 14 16 22
 

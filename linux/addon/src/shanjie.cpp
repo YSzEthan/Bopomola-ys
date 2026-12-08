@@ -2,7 +2,7 @@
 // 非官方的 Linux 移植，與上游無關；問題請回報到這個 fork。
 //
 // 把上游核心（core/include/shanjie.h 的 C 介面）接到 Fcitx5 的外殼。
-// 每一條行為的依據寫在 docs/linux-port-plan.md（各節附上游 macOS／Windows 外殼的出處）。
+// 每一條行為的依據寫在 docs/spec/linux-fcitx5.md（各節附上游 macOS／Windows 外殼的出處）。
 // 規則：輸入內容（組字、候選、送出的字）一律不寫進 log（shanjie.h 開頭）。
 #include <algorithm>
 #include <atomic>
@@ -64,7 +64,7 @@ constexpr auto kEnterWait = std::chrono::milliseconds(100);  // windows/host/src
 constexpr const char *kEnglishHint = "空白：英文斷開";             // docs/spec/windows-tip.md §3.15
 constexpr uint64_t kRowDwellUsec = 100000;  // 聯想列等新結果的上限（docs/spec/macos-shell.md §14.3、windows/tip/src/poll.rs:22）
 
-// docs/linux-port-plan.md §1.6：上游 Windows 版的標點候選表（windows/host/src/engine.rs:736-747）。
+// docs/spec/linux-fcitx5.md §3.6：上游 Windows 版的標點候選表（windows/host/src/engine.rs:736-747）。
 constexpr const char *kPunctTable =
     "，\t〈\t《\t︿\t︽\n"
     "。\t．\t〉\t》\t﹀\t︾\t……\t⋯⋯\n"
@@ -141,7 +141,7 @@ size_t utf16ToByte(const std::string &s, uint32_t units) {
     return std::min(i, s.size());
 }
 
-// ---- 背景工作的槽（docs/linux-port-plan.md §1.8；照 windows/host/src/rerank.rs 的 Slots） ----
+// ---- 背景工作的槽（docs/spec/linux-fcitx5.md §3.8；照 windows/host/src/rerank.rs 的 Slots） ----
 
 struct RerankOps {
     using Job = ShanjieRerankJob;
@@ -259,7 +259,7 @@ private:
     std::thread thread_;
 };
 
-// ---- 設定（docs/linux-port-plan.md 第 6 步） ----
+// ---- 設定（docs/spec/linux-fcitx5.md §4） ----
 // 選項與預設值照上游 Windows 版（windows/proto/src/settings.rs），標籤照它的設定程式；醫學詞包照 macOS，預設關。
 // 值存在 Fcitx5 的 conf/shanjie.conf；Fcitx5 設定視窗與獨立的設定程式（經 DBus 的 Controller1.SetConfig）改的是同一份。
 
@@ -315,7 +315,7 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> updateAutoCheck{this, "UpdateAutoCheck", "自動檢查更新", true};
     fcitx::Option<bool> updateNotify{this, "UpdateNotify", "有新版本時通知我", true};);
 
-// 查更新（docs/linux-port-plan.md「查更新」，照官方 install-and-update.md §3）。
+// 查更新（docs/spec/linux-fcitx5.md §5，照官方 install-and-update.md §3）。
 // 存檔：上次檢查與結果。設定程式經 fcitx://config/addon/shanjie/update 讀（UpdateState）。
 FCITX_CONFIGURATION(
     UpdateStore,
@@ -358,7 +358,7 @@ Settings fromConfig(const ShanjieConfig &c) {
     s.punctLayout = 0;
     s.halfPunct = 0;
     // 聊天／書面固定書面（1）：上游依前景程式自動挑，Linux 上 Fcitx5 拿不到程式名稱（Wayland 前端沒有，ibus 前端只有
-    // DBus 連線編號，2026-12-07 在 KDE 上實測），跟上游「取不到程式就是書面」一樣（docs/linux-port-plan.md §1.7）。
+    // DBus 連線編號，2026-12-07 在 KDE 上實測），跟上游「取不到程式就是書面」一樣（docs/spec/linux-fcitx5.md §3.7）。
     s.profile = 1;
     s.layout = static_cast<uint32_t>(*c.layout);
     s.prediction = *c.prediction;
@@ -416,7 +416,7 @@ void applyChanged(ShanjieEngine *e, const Settings &old, const Settings &now) {
     }
 }
 
-// ---- 引擎載入（docs/linux-port-plan.md §1.6） ----
+// ---- 引擎載入（docs/spec/linux-fcitx5.md §3.6） ----
 
 std::string dataDir() {
     const char *env = std::getenv("FCITX5_SHANJIE_DATADIR");
@@ -498,7 +498,7 @@ ShanjieEngine *buildEngine(const std::function<ShanjieEngine *()> &make, const S
     return e;
 }
 
-// ---- 前文（docs/linux-port-plan.md §1.10；照 windows/tip/src/leftctx.rs:95-167） ----
+// ---- 前文（docs/spec/linux-fcitx5.md §3.10；照 windows/tip/src/leftctx.rs:95-167） ----
 
 std::vector<uint32_t> decodeUtf8(const std::string &s) {
     std::vector<uint32_t> out;
@@ -584,7 +584,7 @@ CharKind spaceOut(std::string &text, CharKind prev, bool insert) {
     return last;
 }
 
-// ---- 按鍵（docs/linux-port-plan.md §1.1） ----
+// ---- 按鍵（docs/spec/linux-fcitx5.md §3.1） ----
 
 // Shift 後的符號換回美式鍵盤上不按 Shift 的鍵帽。已知限制：只在美式配置下成立。
 uint32_t unshiftedKeycap(uint32_t c) {
@@ -1031,7 +1031,7 @@ private:
         return ic->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
     }
 
-    // 背景建引擎；做好的引擎放進有鎖的槽，lambda 只負責通知（docs/linux-port-plan.md §1.6）。
+    // 背景建引擎；做好的引擎放進有鎖的槽，lambda 只負責通知（docs/spec/linux-fcitx5.md §3.6）。
     // shared 交給執行緒，用完由它釋放；nullptr 是全新載入。同一時間只有一條建引擎的執行緒。
     void startBuild(ShanjieShared *shared) {
         if (builder_.joinable()) builder_.join();
@@ -1121,7 +1121,7 @@ private:
         if (lastClearRc_ != 0) SJ_ERROR() << "learning_clear failed, rc=" << lastClearRc_;
     }
 
-    // 學不學（docs/linux-port-plan.md §1.10）：設定開著、而且不是密碼欄。上游還擋「認不出的 App」，Linux 永遠認不出，
+    // 學不學（docs/spec/linux-fcitx5.md §3.10）：設定開著、而且不是密碼欄。上游還擋「認不出的 App」，Linux 永遠認不出，
     // 照擋的話等於永遠不學，所以只擋密碼欄（使用者決定，2026-12-07）。
     void allowLearning(fcitx::InputContext *ic) {
         const uint32_t on = *config_.learning && !isPassword(ic) ? 1 : 0;
@@ -1171,7 +1171,7 @@ private:
         if (!prev.sameEngine(settings_) || !engine_) rebuild();  // 沒有引擎（第一次載入失敗）也再試
     }
 
-    // 換擁有者（docs/linux-port-plan.md §1.5）。舊 IC 還有焦點（不在同一個焦點群組，例如沒有 display 的
+    // 換擁有者（docs/spec/linux-fcitx5.md §3.5）。舊 IC 還有焦點（不在同一個焦點群組，例如沒有 display 的
     // DBus 客戶端）就照常送出給它；沒焦點或已經不在了就用 mode 1 丟掉（失去焦點時組字已經處理過）。
     void claim(fcitx::InputContext *ic) {
         if (owner_.get() == ic) return;
@@ -1307,7 +1307,7 @@ private:
         }
     }
 
-    // docs/linux-port-plan.md §1.2–§1.4。
+    // docs/spec/linux-fcitx5.md §3.2–§3.4。
     void render(fcitx::InputContext *ic, const Out &out) {
         commitText(ic, out.commit);
         if (!out.handled && out.commit.empty()) return;  // 什麼都不碰（Shell.swift:2644）

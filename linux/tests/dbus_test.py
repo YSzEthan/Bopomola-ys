@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """非官方的 Linux 移植，與上游無關。
 
-起一個真的 fcitx5，扮演 DBus 客戶端送鍵，檢查外掛的行為（docs/linux-port-plan.md 第 4 步的 DBus 測試）。
+起一個真的 fcitx5，扮演 DBus 客戶端送鍵，檢查外掛的行為（docs/spec/linux-fcitx5.md §8.1）。
 由 linux/tests/run.sh 在隔離環境裡執行，不要直接跑。參數：要跑的測試編號（不給就全跑）。
 """
 import os
@@ -684,7 +684,7 @@ def t16(r, bus, log):
         r.equal("結束碼", fx.stop(), 0)
 
 
-# ---- 選字學習、前文、自動空白、聯想列等 100 ms（docs/linux-port-plan.md §1.10–§1.12） ----
+# ---- 選字學習、前文、自動空白、聯想列等 100 ms（docs/spec/linux-fcitx5.md §3.9–§3.11） ----
 
 LEARN_KEYS = "ej/ g4"  # ㄍㄨㄥ ㄕˋ：沒學過是「公視」，選過「攻勢」之後第一名變「攻勢」（用 learnprobe 在核心上試過）
 LEARN_DEFAULT, LEARN_WORD = "公視", "攻勢"
@@ -1040,7 +1040,7 @@ def update_conf_path():
 
 
 def t22(r, bus, log):
-    """查更新：用本機的假 Release 與假通知服務，不連 GitHub（docs/linux-port-plan.md「查更新」）。"""
+    """查更新：用本機的假 Release 與假通知服務，不連 GitHub（docs/spec/linux-fcitx5.md §5）。"""
     print("22. 查更新與通知")
     server = FakeReleases()
     notes = FakeNotifications(bus)

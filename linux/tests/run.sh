@@ -3,7 +3,7 @@
 #
 # 在 mint-dev 這類有 fcitx5 開發檔的環境裡：編外掛、裝到 linux/build/prefix，起一個真的 fcitx5，經 DBus 送鍵測試。
 #   linux/tests/run.sh                 先跑 stage.sh 已經產生的 linux/build/stage；不重跑 stage
-#   SHANJIE_SANITIZE=address|thread    用 ASan／TSan 編外掛（docs/linux-port-plan.md 第 4 步第 14 項）
+#   SHANJIE_SANITIZE=address|thread    用 ASan／TSan 編外掛（docs/spec/linux-fcitx5.md §8.1 第 14 項）
 #   SHANJIE_FCITX5_CMD="flatpak run …" 換成 flatpak 的 fcitx5（run-flatpak.sh 用）
 #   SHANJIE_INSTALLED=1                測裝在系統 /usr 的外掛（deb 裝好之後）：不編、不指定資料目錄，用外掛自己的預設
 # 隔離：env -i 清環境，dbus-run-session 開私有 DBus，HOME 與 XDG 目錄都指到沙盒，不碰使用者正在用的 Fcitx5。

@@ -1,6 +1,6 @@
 // 非官方的 Linux 移植，與上游無關。
 //
-// 查更新（docs/linux-port-plan.md「查更新」）：只讀 GitHub 上最新的 Release，不下載、不安裝。
+// 查更新（docs/spec/linux-fcitx5.md §5）：只讀 GitHub 上最新的 Release，不下載、不安裝。
 // 這裡只放不碰 Fcitx5 的部分；計時、存檔與通知在 shanjie.cpp 的 Updater。
 #pragma once
 
