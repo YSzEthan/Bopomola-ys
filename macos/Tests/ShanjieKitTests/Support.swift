@@ -100,6 +100,9 @@ enum TestData {
     /// bundled boost table does not depend on the generated file. Without it the n-gram's first candidate for ㄒㄧㄣ ㄔㄠ is 新鈔. Typed as `medicalBoostKeys`.
     static let medicalBoostRow = "心超\tㄒㄧㄣ ㄔㄠ\tbase\tpin; X=新鈔\n"
     static let medicalBoostKeys = "vup tl "
+    /// The medical pack's protect row for the fixture word of `medicalPackRow` (fixture, so the tests do not depend on the generated data/packs/medical-protect.tsv;
+    /// docs/spec/lexicon-and-packs.md §2.12: read only while the pack is loaded).
+    static let medicalProtectRow = "普納藥針\tㄆㄨˇ ㄋㄚˋ ㄧㄠˋ ㄓㄣ\tpin\n"
 
     /// Adds Resources/packs/acg-add.tsv (a symlink to the repo's pack) like the app bundle has it. Opt-in: tests
     /// that write their own pack file into `packs` must not get a link through which they would overwrite the repo's.
@@ -110,10 +113,11 @@ enum TestData {
         if itPack { try itPackRow.write(to: packs.appendingPathComponent("it-add.tsv"), atomically: true, encoding: .utf8) }
         if beautyPack { try beautySelftestRow.write(to: packs.appendingPathComponent("beauty-add.tsv"), atomically: true, encoding: .utf8) }
         if memePack { try memeSelftestRow.write(to: packs.appendingPathComponent("meme-add.tsv"), atomically: true, encoding: .utf8) }
-        // The medical pack, as scripts/build-app.sh bundles it: the add table (a fixture row) and the word-boost table (the real 心超 row).
+        // The medical pack, as scripts/build-app.sh bundles it: the add table (a fixture row), the word-boost table (the real 心超 row) and the protect table (a fixture row).
         if medicalPack {
             try medicalPackRow.write(to: packs.appendingPathComponent("medical-add.tsv"), atomically: true, encoding: .utf8)
             try medicalBoostRow.write(to: packs.appendingPathComponent("medical-boost.tsv"), atomically: true, encoding: .utf8)
+            try medicalProtectRow.write(to: packs.appendingPathComponent("medical-protect.tsv"), atomically: true, encoding: .utf8)
         }
         try FileManager.default.createSymbolicLink(at: packs.appendingPathComponent("acg-add.tsv"),
                                                    withDestinationURL: repo.appendingPathComponent("data/packs/acg-add.tsv"))
@@ -184,6 +188,10 @@ final class FakeClient: TextClient {
     private(set) var lineCursor: Int?
     private(set) var lineAsks = 0
     var appearance: NSAppearance?
+    /// The client window's level; every read counts (a synchronous IPC in the app).
+    var level: Int?
+    private(set) var levelReads = 0
+    var windowLevel: Int? { levelReads += 1; return level }
 
     func lineRect(cursor: Int) -> NSRect? { lineCursor = cursor; lineAsks += 1; return line }
     /// docs/spec/keys-and-composition.md §9.4: the insertion point's rectangle when nothing is marked.
@@ -261,6 +269,8 @@ final class FakePanel: CandidatePanel {
     private(set) var selected = -1
     private(set) var lineRect: NSRect?
     private(set) var appearance: NSAppearance?
+    /// The `level` of the last show.
+    private(set) var level = 0
     private(set) var columns = 0
     private(set) var first = 0
     private(set) var total = 0
@@ -275,8 +285,9 @@ final class FakePanel: CandidatePanel {
     func setGlassTint(_ glassTint: Double) { retints.append(glassTint) }
 
     func show(_ candidates: [String], notes: [String?], selected: Int, columns: Int, first: Int, total: Int, vertical: Int,
-              lineRect: NSRect?, appearance: NSAppearance?, glassTint: Double) {
+              lineRect: NSRect?, appearance: NSAppearance?, glassTint: Double, level: Int) {
         hint = nil
+        self.level = level
         glassTints.append(glassTint)
         self.lineRect = lineRect
         self.appearance = appearance
@@ -293,9 +304,9 @@ final class FakePanel: CandidatePanel {
     /// A mouse click on the cell at `i`, as the app's panel reports it.
     func click(_ i: Int) { onSelect?(i) }
 
-    func showHint(_ text: String, vertical: Int, lineRect: NSRect?, appearance: NSAppearance?, glassTint: Double) {
+    func showHint(_ text: String, vertical: Int, lineRect: NSRect?, appearance: NSAppearance?, glassTint: Double, level: Int) {
         show([], notes: [], selected: -1, columns: 0, first: 0, total: 0, vertical: vertical, lineRect: lineRect, appearance: appearance,
-             glassTint: glassTint)
+             glassTint: glassTint, level: level)
         hint = text
     }
 
