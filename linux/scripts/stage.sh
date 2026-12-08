@@ -48,7 +48,7 @@ cp data/packs/acg-add.tsv data/packs/acg-sources.tsv data/packs/acg.json \
    data/packs/it-add.tsv data/packs/it-sources.tsv data/packs/it.json \
    data/packs/beauty-add.tsv data/packs/beauty-sources.tsv data/packs/beauty.json \
    data/packs/meme-add.tsv data/packs/meme-sources.tsv data/packs/meme.json \
-   data/packs/medical-add.tsv data/packs/medical-boost.tsv data/packs/medical-sources.tsv data/packs/medical.json "$P/"
+   data/packs/medical-add.tsv data/packs/medical-boost.tsv data/packs/medical-protect.tsv data/packs/medical-sources.tsv data/packs/medical.json "$P/"
 
 cp data/lm/bigram.sjlm data/lm/classes.sjc data/lm/kn.sjkn data/lm/tinylm.sjtl data/lm/trigram.sjt3 \
    data/lm/trigram-chat.sjt3 data/lm/colloquial.sjlm "$SHARE/lm/"

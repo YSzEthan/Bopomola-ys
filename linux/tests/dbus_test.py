@@ -925,7 +925,22 @@ def t20(r, bus, fx, log):
     c.destroy()
 
 
-TESTS = {"1": t1, "2": t2, "3": t3, "4": t4, "5": t5, "6": t6, "7": t7, "8": t8, "9": t9, "10": t10, "11": t11, "12": t12, "15": t15, "19": t19, "20": t20}
+
+def t21(r, bus, fx, log):
+    """上游 2026-12 加的全形鍵（shanjie.h scheme 1 的說明）：外掛要把這些鍵交給核心。"""
+    print("21. 反引號與 Ctrl+Shift+符號打全形")
+    c = fresh(bus)
+    c.type("su3")
+    r.check("反引號被吃掉", c.key(ord("`")))
+    r.check("反引號後的 1 被吃掉", c.key(ord("1")))
+    r.equal("反引號加 1 是全形 １", c.preedit, "你１")
+    c.key(ord("!"), STATE_CTRL | STATE_SHIFT)  # 美式鍵盤的 Ctrl+Shift+1：keysym 是 exclam
+    r.equal("Ctrl+Shift+1 是全形 ！", c.preedit, "你１！")
+    c.key(KEY_RETURN)
+    r.equal("送出", c.commits, ["你１！"])
+    c.destroy()
+
+TESTS = {"1": t1, "2": t2, "3": t3, "4": t4, "5": t5, "6": t6, "7": t7, "8": t8, "9": t9, "10": t10, "11": t11, "12": t12, "15": t15, "19": t19, "20": t20, "21": t21}
 
 
 STANDALONE = {"14": t14, "16": t16, "17": t17, "18": t18}  # 自己起停 fcitx5 的測試
