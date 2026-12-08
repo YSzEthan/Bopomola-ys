@@ -4,7 +4,7 @@
 # 在主機上執行：不做 flatpak 擴充，直接把外掛放進 flatpak 版 Fcitx5 自己的資料目錄（做法同 fcitx5-vanguard）。
 #
 #   install.sh build      在 mint-dev 容器裡編外掛（資料目錄的路徑編進外掛），不動 Fcitx5
-#   install.sh install    放進 Fcitx5 的資料目錄並登記；之後要重新啟動 Fcitx5，再把「善解注音（非官方移植）」加進輸入法清單
+#   install.sh install    放進 Fcitx5 的資料目錄並登記；之後要重新啟動 Fcitx5，再把「善解輸入法（非官方移植）」加進輸入法清單
 #   install.sh uninstall  全部移除
 #
 # 原理：flatpak 版 Fcitx5 看不到主機的 /usr，但讀得到自己的資料目錄 ~/.var/app/org.fcitx.Fcitx5/data，
@@ -45,8 +45,8 @@ case "$1" in
     sed "s|^Exec=.*|Exec=/usr/bin/python3 $PREFIX/bin/fcitx5-shanjie-settings|" \
       "$LINUX/settings/org.fcitx.Fcitx5.Addon.Shanjie.Settings.desktop" > "$DESKTOP_FILE"
     echo "已安裝到 $PREFIX（$(du -sh "$PREFIX" | cut -f1)）"
-    echo "設定程式：應用程式選單裡的「善解注音設定（非官方移植）」，或 Fcitx5 設定裡輸入法旁的齒輪。"
-    echo "接著重新啟動 Fcitx5，再到 Fcitx5 設定把「善解注音（非官方移植）」加進輸入法清單。"
+    echo "設定程式：應用程式選單裡的「善解輸入法設定（非官方移植）」，或 Fcitx5 設定裡輸入法旁的齒輪。"
+    echo "接著重新啟動 Fcitx5，再到 Fcitx5 設定把「善解輸入法（非官方移植）」加進輸入法清單。"
     ;;
   uninstall)
     rm -rf "$PREFIX"

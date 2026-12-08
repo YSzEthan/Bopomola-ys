@@ -1,5 +1,5 @@
-fcitx5-shanjie：善解注音的非官方 Linux（Fcitx5）移植，與上游作者無關；問題請回報到
-https://github.com/YSzEthan/fcitx5-shanjie-ys 。上游：https://github.com/Nanako0129/BopoMola
+fcitx5-shanjie：善解輸入法（BopoMola）的非官方 Linux（Fcitx5）移植，與上游作者無關；問題請回報到
+https://github.com/YSzEthan/Bopomola-ys 。上游：https://github.com/Nanako0129/BopoMola
 
 這個套件由幾個授權不同的部分組成，各部分的授權全文與逐檔署名在 @LICENSES@ ：
 

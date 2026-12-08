@@ -8,7 +8,7 @@
 
 ## 安裝
 
-到 [Releases](https://github.com/YSzEthan/fcitx5-shanjie-ys/releases) 下載 `linux-v` 開頭那一版的檔案。只有 x86_64。
+到 [Releases](https://github.com/YSzEthan/Bopomola-ys/releases) 下載 `linux-v` 開頭那一版的檔案。只有 x86_64。
 
 **deb**（Debian、Ubuntu 24.04 以後、Linux Mint 22 以後；用系統的 Fcitx5 5.1 以上）
 
@@ -25,12 +25,12 @@ flatpak install --user ./fcitx5-shanjie-<版本>-x86_64.flatpak
 裝好後：
 
 1. 重新啟動 Fcitx5。
-2. 到 Fcitx5 設定把「善解注音（非官方移植）」加進輸入法清單。
+2. 到 Fcitx5 設定把「善解輸入法（非官方移植）」加進輸入法清單。
 
 **設定**
 
 - 兩種都可以在 Fcitx5 設定視窗裡，按輸入法旁的齒輪改。
-- deb 另外會在應用程式選單放「善解注音設定（非官方移植）」，就是 `fcitx5-shanjie-settings`。
+- deb 另外會在應用程式選單放「善解輸入法設定（非官方移植）」，就是 `fcitx5-shanjie-settings`。
 - flatpak 版的設定程式裝在擴充裡，但沙盒裡沒有 GTK 4 的 Python 綁定，所以要用主機的 python3 執行。主機要有 PyGObject 與 GTK 4.10 以上。
   - 直接執行：
 

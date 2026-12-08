@@ -51,10 +51,10 @@ Installed-Size: $(du -sk "$PKG/usr" | cut -f1)
 Depends: fcitx5 (>= 5.1), $SHLIBS, python3, python3-gi, gir1.2-gtk-4.0 (>= 4.10)
 Section: utils
 Priority: optional
-Homepage: https://github.com/YSzEthan/fcitx5-shanjie-ys
-Description: Shanjie Zhuyin for Fcitx5 (unofficial Linux port)
+Homepage: https://github.com/YSzEthan/Bopomola-ys
+Description: BopoMola for Fcitx5 (unofficial Linux port)
  A Bopomofo (Zhuyin) input method for Fcitx5, built on the core of
- Shanjie Zhuyin (BopoMola). This is an unofficial port, unrelated to the
+ BopoMola (善解輸入法). This is an unofficial port, unrelated to the
  upstream author; report problems to the fork named in Homepage.
  .
  The lexicon and language models are included; their licenses and

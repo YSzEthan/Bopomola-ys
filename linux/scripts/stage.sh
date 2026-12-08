@@ -71,8 +71,8 @@ heredoc() {  # heredoc <開頭那一行>：印出 build-app.sh 裡從這一行�
   heredoc "cat >> \"\$RES/LICENSES/CC-BY-SA-4.0-attribution.txt\" <<'EOF'"
   cat <<'EOF'
 
-Linux port: this package is an unofficial Linux (Fcitx5) port of Shanjie Zhuyin (BopoMola), unrelated to the upstream
-  author. Report problems to https://github.com/YSzEthan/fcitx5-shanjie-ys , not upstream.
+Linux port: this package is an unofficial Linux (Fcitx5) port of BopoMola (善解輸入法, formerly shanjie), unrelated to the upstream
+  author. Report problems to https://github.com/YSzEthan/Bopomola-ys , not upstream.
   The Fcitx5 addon (shanjie.so) statically links the core and the Rust standard library
   (https://github.com/rust-lang/rust ), which is licensed under MIT OR Apache-2.0.
 EOF

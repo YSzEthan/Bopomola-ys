@@ -416,6 +416,14 @@ DBus 測試項目：
 - 版本號只寫在 `linux/addon/CMakeLists.txt`；裝出去的登記檔在建置時補上 `Version=`。
 - deb 的 Maintainer 預設用 GitHub 的 noreply 位址，不放私人信箱（`SHANJIE_MAINTAINER` 可以改）。
 
+### 命名（2026-12-08）
+
+- 上游的產品名已經改成「善解輸入法」／BopoMola（README：「原名 `shanjie`」），但程式碼裡的名字沒改：C 介面 `shanjie.h` 與 `shanjie_` 開頭的函式、Rust 套件、`SHANJIE_` 環境變數、macOS 的 bundle ID 都還是 shanjie。
+- 這裡照同樣的做法：
+  - 對使用者顯示的名稱跟著改：輸入法清單、設定程式、選單捷徑、deb 說明、Release 標題，改成「善解輸入法（非官方移植）」／BopoMola。
+  - 程式碼裡的名字保留 `shanjie`：外掛 ID、套件名 `fcitx5-shanjie`、flatpak ID `org.fcitx.Fcitx5.Addon.Shanjie`、設定檔與選字記憶的路徑。這樣已經裝 0.1.0 的人，設定與選字記憶照樣接得上。
+- fork 的 repo 改名為 `YSzEthan/Bopomola-ys`；舊網址 GitHub 會轉過去，0.1.0 套件裡寫的舊網址也連得到。
+
 ## 4. 散布時要附的授權
 
 照 macOS App 的做法（`scripts/build-app.sh:277-461`）附上：

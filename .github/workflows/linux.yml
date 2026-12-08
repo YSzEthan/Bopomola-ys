@@ -163,7 +163,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            --title "善解注音非官方 Linux 移植 ${{ steps.version.outputs.version }}" \
+            --title "善解輸入法（BopoMola）非官方 Linux 移植 ${{ steps.version.outputs.version }}" \
             --notes "非官方的 Linux（Fcitx5）移植，與上游作者無關；問題請回報到這個 repo。詞庫與模型的授權與署名在套件裡的 LICENSES。" \
             linux/build/dist/fcitx5-shanjie_*.deb \
             linux/build/dist/fcitx5-shanjie-*-x86_64.flatpak

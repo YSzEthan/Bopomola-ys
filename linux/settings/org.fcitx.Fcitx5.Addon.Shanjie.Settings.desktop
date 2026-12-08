@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Shanjie Zhuyin Settings (unofficial)
-Name[zh_TW]=善解注音設定（非官方移植）
-Comment=Settings of the unofficial Fcitx5 port of Shanjie Zhuyin
-Comment[zh_TW]=善解注音非官方 Linux 移植的設定
+Name=BopoMola Settings (unofficial)
+Name[zh_TW]=善解輸入法設定（非官方移植）
+Comment=Settings of the unofficial Fcitx5 port of BopoMola
+Comment[zh_TW]=善解輸入法非官方 Linux 移植的設定
 Exec=fcitx5-shanjie-settings
 Icon=fcitx
 Terminal=false

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""善解注音（非官方 Linux 移植）的設定程式。與上游無關；問題請回報到這個 fork。
+"""善解輸入法（BopoMola）非官方 Linux 移植的設定程式。與上游無關；問題請回報到這個 fork。
 
 設定存在 fcitx5 行程裡的外掛（conf/shanjie.conf），這裡經 session bus 的 org.fcitx.Fcitx.Controller1
 GetConfig／SetConfig（fcitx://config/inputmethod/shanjie）讀寫，跟 Fcitx5 自己的設定視窗改的是同一份。
@@ -21,7 +21,7 @@ from gi.repository import Gio, GLib
 CONFIG_URI = "fcitx://config/inputmethod/shanjie"
 LEARNING_URI = "fcitx://config/addon/shanjie/learning"  # 外掛的 sub-config：選字記憶的狀態與清除
 APP_ID = "org.fcitx.Fcitx5.Addon.Shanjie.Settings"
-WINDOW_TITLE = "善解注音設定（非官方 Linux 移植）"
+WINDOW_TITLE = "善解輸入法設定（非官方 Linux 移植）"
 
 # 分頁照上游 macOS 設定視窗（docs/spec/macos-shell.md §9.3）：(id, 標題, [(區塊標題, 選項)])。
 # 上游的選字記憶、診斷頁對應的功能這裡還沒做，所以沒有那兩頁。
@@ -78,7 +78,7 @@ DEPENDS = {
 }
 
 ABOUT = (
-    "這是善解注音的<b>非官方 Linux 移植</b>，與上游作者無關；問題請回報到這個 fork，不要去問上游。\n\n"
+    "這是善解輸入法（BopoMola）的<b>非官方 Linux 移植</b>，與上游作者無關；問題請回報到這個 fork，不要去問上游。\n\n"
     "程式以 Apache-2.0 授權釋出；詞庫與模型的授權與出處在資料目錄的 LICENSES。\n\n"
     "設定存在 Fcitx5 的 conf/shanjie.conf，改了立刻生效；換鍵盤排列或詞包時，詞庫會在背景重建，"
     "打完目前這段字後才換上。"
@@ -104,7 +104,7 @@ class Fcitx:
             message = error.message or ""
             if "ServiceUnknown" in message or "not provided by any" in message or "NameHasNoOwner" in message:
                 raise FcitxError("Fcitx5 沒有在執行。請先啟動 Fcitx5。")
-            raise FcitxError(f"拿不到善解注音的設定：外掛可能沒有載入，或 Fcitx5 還在用舊版。請重新啟動 Fcitx5 再試。（{message}）")
+            raise FcitxError(f"拿不到善解輸入法的設定：外掛可能沒有載入，或 Fcitx5 還在用舊版。請重新啟動 Fcitx5 再試。（{message}）")
 
     def read(self):
         """回傳 (目前的值, 選項表)。選項表：key → {type, label, default, enum, labels}。"""
