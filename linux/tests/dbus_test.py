@@ -10,10 +10,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import dbus
 import dbus.mainloop.glib
+import dbus.service
 from gi.repository import GLib
 
 SERVICE = "org.fcitx.Fcitx5"
@@ -145,7 +148,7 @@ def wait_for_name(bus, name, present=True, timeout=15.0):
 
 
 class Fcitx:
-    def __init__(self, bus, log_path, extra_env=None):
+    def __init__(self, bus, log_path, extra_env=None, enable=""):
         self.bus = bus
         cmd = shlex.split(os.environ.get("SHANJIE_FCITX5_CMD", "fcitx5"))
         env = dict(os.environ)
@@ -157,7 +160,7 @@ class Fcitx:
         if os.environ.get("SHANJIE_PRELOAD"):
             env["LD_PRELOAD"] = os.environ["SHANJIE_PRELOAD"]
         self.process = subprocess.Popen(
-            cmd + ["--disable=all", f"--enable=dbus,dbusfrontend,keyboard,{IM}", f"--verbose={IM}=5"],
+            cmd + ["--disable=all", f"--enable=dbus,dbusfrontend,keyboard,{IM}{enable}", f"--verbose={IM}=5"],
             stdout=open(log_path, "a"), stderr=subprocess.STDOUT, env=env)
         if not wait_for_name(bus, SERVICE):
             raise RuntimeError("fcitx5 沒有在私有 DBus 上註冊")
@@ -940,10 +943,210 @@ def t21(r, bus, fx, log):
     r.equal("送出", c.commits, ["你１！"])
     c.destroy()
 
+
+UPDATE_URI = "fcitx://config/addon/shanjie/update"
+NOTIFY_IFACE = "org.freedesktop.Notifications"
+
+
+class FakeReleases:
+    """假的 api.github.com/…/releases/latest，只聽 127.0.0.1。mode：ok、500、hang（收了請求不回）。"""
+
+    def __init__(self):
+        self.tag, self.mode, self.requests = "linux-v99.0.0", "ok", 0
+        self.release = threading.Event()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                owner.requests += 1
+                owner.user_agent = self.headers.get("User-Agent")
+                if owner.mode == "hang":
+                    owner.release.wait(30)
+                    return
+                if owner.mode == "500":
+                    self.send_error(500)
+                    return
+                body = ('{"tag_name": "%s", "draft": false, "prerelease": false}' % owner.tag).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/releases/latest"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.release.set()
+        self.server.shutdown()
+
+
+class FakeNotifications(dbus.service.Object):
+    """私有 DBus 上的通知服務：記下外掛送來的通知。"""
+
+    def __init__(self, bus):
+        self.name = dbus.service.BusName(NOTIFY_IFACE, bus)
+        super().__init__(bus, "/org/freedesktop/Notifications")
+        self.sent = []
+
+    @dbus.service.method(NOTIFY_IFACE, in_signature="", out_signature="as")
+    def GetCapabilities(self):
+        return ["actions", "body"]
+
+    @dbus.service.method(NOTIFY_IFACE, in_signature="", out_signature="ssss")
+    def GetServerInformation(self):
+        return ("fake", "test", "1", "1.2")
+
+    @dbus.service.method(NOTIFY_IFACE, in_signature="susssasa{sv}i", out_signature="u")
+    def Notify(self, _app, replace, _icon, summary, body, actions, _hints, _timeout):
+        self.sent.append({"replace": int(replace), "summary": str(summary), "body": str(body),
+                          "actions": [str(a) for a in actions]})
+        return len(self.sent)
+
+    @dbus.service.method(NOTIFY_IFACE, in_signature="u", out_signature="")
+    def CloseNotification(self, _notification_id):
+        pass
+
+
+def pump(until, timeout):
+    """跑 GLib 主迴圈（假通知服務要靠它收呼叫），直到 until() 成立或逾時。"""
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        while context.iteration(False):
+            pass
+        if until():
+            return True
+        time.sleep(0.02)
+    return until()
+
+
+def update_state(fx):
+    value, _desc = fx.controller.GetConfig(UPDATE_URI)
+    return {str(k): str(v) for k, v in value.items()}
+
+
+def check_now(fx):
+    fx.controller.SetConfig(UPDATE_URI, dbus.Dictionary({"CheckNow": "True"}, signature="sv"))
+
+
+def update_conf_path():
+    return os.path.join(os.environ["XDG_CONFIG_HOME"], "fcitx5", "conf", "shanjie-update.conf")
+
+
+def t22(r, bus, log):
+    """查更新：用本機的假 Release 與假通知服務，不連 GitHub（docs/linux-port-plan.md「查更新」）。"""
+    print("22. 查更新與通知")
+    server = FakeReleases()
+    notes = FakeNotifications(bus)
+    env = {"SHANJIE_UPDATE_TEST_URL": server.url}
+
+    def start(extra=env, notify=True):
+        fx = Fcitx(bus, log, extra_env=extra, enable=",notifications")
+        set_conf(fx, UpdateAutoCheck=True, UpdateNotify=notify)  # 一併載入外掛；第一次背景檢查在載入後 1 秒
+        return fx
+
+    def checked(fx, n):
+        return pump(lambda: server.requests >= n and update_state(fx).get("Checking") == "False", 15)
+
+    try:
+        if os.path.exists(update_conf_path()):
+            os.remove(update_conf_path())
+        fx = start()
+        try:
+            version = update_state(fx).get("Version")
+            r.check("背景檢查有連到假的 Release", checked(fx, 1), f"請求 {server.requests} 次")
+            r.equal("User-Agent 只寫程式名", server.user_agent, "fcitx5-shanjie")
+            st = update_state(fx)
+            r.equal("有新版本", (st.get("Result"), st.get("Available")), ("Available", "99.0.0"))
+            r.check("發了一則通知", pump(lambda: len(notes.sent) == 1, 5), str(notes.sent))
+            if notes.sent:
+                r.check("通知標題有版本", "99.0.0" in notes.sent[0]["summary"], notes.sent[0]["summary"])
+                r.equal("按通知開下載頁", notes.sent[0]["actions"], ["default", "開啟下載頁"])
+                r.equal("不取代別的通知", notes.sent[0]["replace"], 0)
+            pump(lambda: False, 3)
+            r.equal("同一天不再背景檢查", server.requests, 1)
+            r.equal("也不再發通知", len(notes.sent), 1)
+
+            server.tag = "linux-v" + version
+            check_now(fx)
+            r.check("立即檢查", checked(fx, 2))
+            st = update_state(fx)
+            r.equal("已是最新：清掉已知的版本", (st.get("Result"), st.get("Available")), ("UpToDate", ""))
+
+            server.tag = "v2.0.0"
+            check_now(fx)
+            checked(fx, 3)
+            r.equal("tag 不是 linux-v 開頭：檢查失敗", update_state(fx).get("Result"), "Failed")
+
+            server.tag = "linux-v99.0.0"
+            check_now(fx)
+            checked(fx, 4)
+            r.equal("立即檢查查到新版本", update_state(fx).get("Result"), "Available")
+            r.equal("立即檢查不發通知", len(notes.sent), 1)
+
+            server.mode = "500"
+            check_now(fx)
+            checked(fx, 5)
+            st = update_state(fx)
+            r.equal("伺服器錯誤：檢查失敗、保留已知的版本", (st.get("Result"), st.get("Available")), ("Failed", "99.0.0"))
+
+            server.mode = "ok"
+            set_conf(fx, UpdateAutoCheck=False)
+            check_now(fx)
+            r.check("自動檢查關著，立即檢查照樣會查", checked(fx, 6), f"請求 {server.requests} 次")
+        finally:
+            r.equal("結束碼", fx.stop(), 0)
+
+        os.remove(update_conf_path())  # 忘掉上次檢查的時間，下次啟動就會背景檢查
+        fx = start(notify=False)
+        try:
+            r.check("「通知我」關著：照樣背景檢查", checked(fx, 7), f"請求 {server.requests} 次")
+            pump(lambda: False, 1)
+            r.equal("「通知我」關著：不發通知", len(notes.sent), 1)
+        finally:
+            fx.stop()
+
+        # 等詞庫載好（只量查更新的收尾），再讓立即檢查卡住、馬上結束。
+        loaded = log_count(log, "engine loaded in")
+        fx = start()
+        wait_log(log, "engine loaded in", loaded + 1, timeout=180)
+        pump(lambda: update_state(fx).get("Checking") == "False", 15)
+        server.mode = "hang"
+        before = server.requests
+        check_now(fx)
+        r.check("請求卡住", pump(lambda: server.requests > before, 15) and update_state(fx).get("Checking") == "True")
+        began = time.monotonic()
+        code = fx.stop()
+        took = time.monotonic() - began
+        r.check("請求卡住時結束 fcitx5：幾秒內結束", code == 0 and took < 5, f"結束碼 {code}，{took:.1f} 秒")
+        server.release.set()
+
+        os.remove(update_conf_path())
+        server.mode = "ok"
+        before = server.requests
+        fx = start({"SHANJIE_UPDATE_TEST_URL": server.url.replace("127.0.0.1", "127.0.0.1.invalid")})
+        try:
+            pump(lambda: False, 3)
+            r.equal("不是本機的測試網址：不檢查", (update_state(fx).get("Checks"), server.requests), ("False", before))
+            r.check("log 記了不接受", "SHANJIE_UPDATE_TEST_URL ignored" in open(log, errors="replace").read())
+        finally:
+            set_conf(fx, UpdateAutoCheck=False)  # 後面的測試不要連網（發版的外掛會連 GitHub）
+            fx.stop()
+    finally:
+        server.close()
+        notes.remove_from_connection()
+        del notes.name
+
 TESTS = {"1": t1, "2": t2, "3": t3, "4": t4, "5": t5, "6": t6, "7": t7, "8": t8, "9": t9, "10": t10, "11": t11, "12": t12, "15": t15, "19": t19, "20": t20, "21": t21}
 
 
-STANDALONE = {"14": t14, "16": t16, "17": t17, "18": t18}  # 自己起停 fcitx5 的測試
+STANDALONE = {"14": t14, "16": t16, "17": t17, "18": t18, "22": t22}  # 自己起停 fcitx5 的測試
 
 
 def main():
@@ -951,7 +1154,13 @@ def main():
     bus = dbus.SessionBus()
     log = os.environ["FCITX5_LOG"]
     open(log, "w").close()
-    wanted = sys.argv[1:] or list(TESTS) + ["16", "17", "18"]  # 14 要載入四次，預設不跑
+    # 發版的外掛（deb、flatpak 擴充）會在載入 60 秒後連 GitHub 查更新；測試一律先關掉（第 22 項自己開，連的是本機）。
+    conf = os.path.join(os.environ["XDG_CONFIG_HOME"], "fcitx5", "conf", "shanjie.conf")
+    if not os.path.exists(conf):
+        os.makedirs(os.path.dirname(conf), exist_ok=True)
+        with open(conf, "w") as f:
+            f.write("UpdateAutoCheck=False\n")
+    wanted = sys.argv[1:] or list(TESTS) + ["16", "17", "18", "22"]  # 14 要載入四次，預設不跑
     r = Report()
     global CONTROLLER
     regular = [k for k in wanted if k in TESTS]

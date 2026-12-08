@@ -22,7 +22,7 @@ MAINTAINER="${SHANJIE_MAINTAINER:-YSzEthan <YSzEthan@users.noreply.github.com>}"
 rm -rf "$WORK" "$DEB"
 mkdir -p "$PKG/DEBIAN"
 cmake -S "$LINUX/addon" -B "$WORK/build" -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release \
-  -DSHANJIE_STAGE="$STAGE" >/dev/null
+  -DSHANJIE_STAGE="$STAGE" -DSHANJIE_RELEASE_BUILD=ON >/dev/null
 cmake --build "$WORK/build" >/dev/null
 DESTDIR="$PKG" cmake --install "$WORK/build" --strip >/dev/null
 

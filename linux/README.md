@@ -49,6 +49,12 @@ flatpak install --user ./fcitx5-shanjie-<版本>-x86_64.flatpak
 
     用 `active` 這個路徑，更新擴充之後選單照樣指到新版。
 
+**更新**
+
+- 裝的版本每天最多連一次 GitHub，看有沒有新版本；有的話發一則系統通知，設定程式的「關於」頁也會顯示。GitHub 看得到你的 IP 與 User-Agent `fcitx5-shanjie`，不會送出輸入內容或帳號。
+- 不會自己下載或安裝：照上面「安裝」的指令裝新版的檔案，再重新啟動 Fcitx5。
+- 不想連網：在設定裡關掉「自動檢查更新」。自己從原始碼編的版本不檢查。
+
 **移除**：`sudo apt remove fcitx5-shanjie`，或 `flatpak uninstall org.fcitx.Fcitx5.Addon.Shanjie`。
 
 - 設定存在 Fcitx5 的 `conf/shanjie.conf`，選字記憶在 Fcitx5 資料目錄的 `fcitx5/shanjie/learning/`。兩者都不會跟著移除。

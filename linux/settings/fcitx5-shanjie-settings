@@ -14,12 +14,15 @@ GetConfig／SetConfig（fcitx://config/inputmethod/shanjie）讀寫，跟 Fcitx5
 """
 import argparse
 import sys
+import time
 
 import gi
 from gi.repository import Gio, GLib
 
 CONFIG_URI = "fcitx://config/inputmethod/shanjie"
 LEARNING_URI = "fcitx://config/addon/shanjie/learning"  # 外掛的 sub-config：選字記憶的狀態與清除
+UPDATE_URI = "fcitx://config/addon/shanjie/update"  # 外掛的 sub-config：查更新的狀態與「立即檢查」
+RELEASE_PAGE = "https://github.com/YSzEthan/Bopomola-ys/releases/latest"
 APP_ID = "org.fcitx.Fcitx5.Addon.Shanjie.Settings"
 WINDOW_TITLE = "善解輸入法設定（非官方 Linux 移植）"
 
@@ -39,6 +42,9 @@ PAGES = [
     ]),
     ("appearance", "外觀", [
         ("候選窗", ["CandidateVertical"]),
+    ]),
+    ("about", "關於", [
+        ("更新", ["UpdateAutoCheck", "UpdateNotify"]),
     ]),
 ]
 
@@ -63,6 +69,9 @@ HELP = {
     "PackBeauty": "收錄彩妝、保養品與成分常見詞彙。",
     "PackMedical": "收錄醫學名詞與藥品名稱。",
     "FuzzyAdjacent": "打出詞庫沒有的讀音時，改用鍵盤上左右相鄰的鍵來猜；只適用標準鍵盤排列。開著時 go、cp、cup 這類字會被收成中文，不會變英文；要英文就按住 Shift 打，或把這個關掉。",
+    "UpdateAutoCheck": "開著時每天最多連線一次，到 GitHub 讀取有沒有新版本（GitHub 看得到你的 IP）；"
+                       "有新版本時這裡會顯示，安裝由你自己用 apt 或 flatpak 做。",
+    "UpdateNotify": "背景檢查查到新版本時發一則系統通知，每天最多一則，直到更新。",
     "FuzzyOneSymbol": "打出詞庫沒有的讀音時，把聲母、介音或韻母換一個符號來猜（標準與倚天排列皆適用）。",
 }
 
@@ -75,6 +84,7 @@ DEPENDS = {
     "EnglishKeyOrder": ("English", "True"),
     "EnglishReversalGuard": ("English", "True"),
     "EnglishOverwrite": ("English", "True"),
+    "UpdateNotify": ("UpdateAutoCheck", "True"),
 }
 
 ABOUT = (
@@ -143,6 +153,16 @@ class Fcitx:
         self._call("SetConfig", GLib.Variant("(sv)", (LEARNING_URI, payload)), None)
         return int(self.learning().get("LastClearRc", "-1"))
 
+    def update(self):
+        """查更新的狀態：{Version, Checks, LastCheck, Result, Available, Checking}，值都是字串。"""
+        reply = self._call("GetConfig", GLib.Variant("(s)", (UPDATE_URI,)), GLib.VariantType("(va(sa(sssva{sv})))"))
+        values, _description = reply.unpack()
+        return values if isinstance(values, dict) else {}
+
+    def check_update(self):
+        payload = GLib.Variant("a{sv}", {"CheckNow": GLib.Variant("s", "True")})
+        self._call("SetConfig", GLib.Variant("(sv)", (UPDATE_URI, payload)), None)
+
 
 def learning_status_text(state):
     if state.get("OpenOk") != "True":
@@ -150,6 +170,25 @@ def learning_status_text(state):
     if state.get("WriteFailed") == "True":
         return "選字記憶無法存檔：上次寫入失敗。"
     return "選字記憶正常。"
+
+
+def update_status_text(state):
+    """關於頁的版本與上次檢查（照官方 install-and-update.md §3.3 的固定字串）。"""
+    if not state:
+        return "讀不到更新狀態：Fcitx5 可能還在用沒有這個功能的舊版外掛。"
+    if state.get("Checks") != "True":
+        return f"版本 {state.get('Version')}（開發版：自己編的版本不檢查更新）"
+    result = {"UpToDate": "已是最新", "Available": f"有新版本 {state.get('Available')}", "Failed": "檢查失敗"}
+    last = state.get("LastCheck") or ""
+    try:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(last)))
+    except (ValueError, OverflowError, OSError):
+        when = "—"
+    if state.get("Checking") == "True":
+        status = "檢查中…"
+    else:
+        status = f"{when}・{result[state['Result']]}" if state.get("Result") in result else when
+    return f"版本 {state.get('Version')}\n上次檢查：{status}"
 
 
 def check_pages(options):
@@ -308,6 +347,7 @@ def run_window(arguments):
                 row.show(self.values.get(key))
             self.update_sensitivity()
             self.refresh_learning()
+            self.refresh_update()
             self.status.set_label("已讀取目前的設定。")
             return True
 
@@ -328,13 +368,63 @@ def run_window(arguments):
                     page.append(rows)
                     if section == "選字記憶":
                         page.append(self.build_learning())
+                    if section == "更新":
+                        page.append(self.build_update())
+                if page_id == "about":
+                    about = Gtk.Label(xalign=0, wrap=True, use_markup=True, margin_top=18)
+                    about.set_markup(ABOUT)
+                    page.append(about)
                 scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
                 scroller.set_child(page)
                 self.stack.add_titled(scroller, page_id, title)
-            about = Gtk.Label(xalign=0, yalign=0, wrap=True, use_markup=True, margin_top=18, margin_start=18,
-                              margin_end=18)
-            about.set_markup(ABOUT)
-            self.stack.add_titled(about, "about", "關於")
+
+        def build_update(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6)
+            line = Gtk.Box(spacing=12)
+            self.update_label = Gtk.Label(xalign=0, hexpand=True, wrap=True)
+            self.check_button = Gtk.Button(label="立即檢查")
+            self.check_button.connect("clicked", lambda _b: self.check_update())
+            self.download_button = Gtk.Button(label="開啟下載頁", visible=False)
+            self.download_button.connect("clicked", lambda _b: Gio.AppInfo.launch_default_for_uri(RELEASE_PAGE, None))
+            line.append(self.update_label)
+            line.append(self.check_button)
+            line.append(self.download_button)
+            box.append(line)
+            how = Gtk.Label(xalign=0, wrap=True, label="更新方式：deb 下載新版後用 apt install 安裝；"
+                                                         "flatpak 下載新版後用 flatpak install 安裝，再重新啟動 Fcitx5。")
+            how.add_css_class("dim-label")
+            box.append(how)
+            return box
+
+        def refresh_update(self):
+            if not hasattr(self, "update_label"):
+                return False
+            try:
+                state = self.fcitx.update()
+            except FcitxError as error:
+                state = {}
+                self.update_label.set_label(f"讀不到更新狀態：{error}")
+            else:
+                self.update_label.set_label(update_status_text(state))
+            checking = state.get("Checking") == "True"
+            self.check_button.set_visible(state.get("Checks") == "True")
+            self.check_button.set_sensitive(not checking)
+            self.download_button.set_visible(bool(state.get("Available")))
+            self.download_button.set_sensitive(not checking)
+            return checking
+
+        def check_update(self):
+            try:
+                self.fcitx.check_update()
+            except FcitxError as error:
+                self.fail(str(error))
+                return
+            self.refresh_update()
+            deadline = time.monotonic() + 20  # 外掛的逾時是 10 秒
+
+            def poll():
+                return self.refresh_update() and time.monotonic() < deadline
+            GLib.timeout_add(500, poll)
 
         def build_learning(self):
             box = Gtk.Box(spacing=12, margin_top=6)
@@ -413,7 +503,7 @@ def run_window(arguments):
             """不需要人看的檢查：連得上、每個選項都有一列、改一項會寫回去。"""
             ok = bool(window.rows) and not window.banner.get_visible()
             total = len(window.fcitx.read()[1]) if ok else 0
-            print(f"視窗建立：{len(window.rows)} 列，外掛 {total} 項，分頁 {len(PAGES) + 1} 頁")
+            print(f"視窗建立：{len(window.rows)} 列，外掛 {total} 項，分頁 {len(PAGES)} 頁")
             ok = ok and len(window.rows) == total
             if ok:
                 row = window.rows["CandidateVertical"]
@@ -424,6 +514,7 @@ def run_window(arguments):
                 ok = after != before
                 row.control.set_active(before == "True")
                 print(f"選字記憶狀態：{window.learning_label.get_label()}")
+                print("更新狀態：" + window.update_label.get_label().replace("\n", "；"))
             print("結果：" + ("PASS" if ok else "FAIL"))
             self.exit_code = 0 if ok else 1
             self.quit()

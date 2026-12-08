@@ -5,6 +5,9 @@
 // 每一條行為的依據寫在 docs/linux-port-plan.md（各節附上游 macOS／Windows 外殼的出處）。
 // 規則：輸入內容（組字、候選、送出的字）一律不寫進 log（shanjie.h 開頭）。
 #include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <memory>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -28,6 +31,7 @@
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/log.h>
+#include <fcitx-utils/misc.h>
 #include <fcitx-utils/standardpath.h>
 #include <fcitx-utils/textformatflags.h>
 #include <fcitx-utils/utf8.h>
@@ -41,8 +45,10 @@
 #include <fcitx/instance.h>
 #include <fcitx/text.h>
 #include <fcitx/userinterface.h>
+#include <notifications_public.h>
 
 #include "shanjie.h"
+#include "update.h"
 
 namespace {
 
@@ -305,7 +311,28 @@ FCITX_CONFIGURATION(
     fcitx::Option<bool> fuzzyAdjacent{this, "FuzzyAdjacent", "模糊輸入：鄰鍵打錯", false};
     fcitx::Option<bool> fuzzyOneSymbol{this, "FuzzyOneSymbol", "模糊輸入：單一注音打錯", false};
     fcitx::Option<bool> tone3{this, "Tone3", "容許常見口語讀音與三聲變調", true};
-    fcitx::Option<bool> candidateVertical{this, "CandidateVertical", "候選窗直排", false};);
+    fcitx::Option<bool> candidateVertical{this, "CandidateVertical", "候選窗直排", false};
+    fcitx::Option<bool> updateAutoCheck{this, "UpdateAutoCheck", "自動檢查更新", true};
+    fcitx::Option<bool> updateNotify{this, "UpdateNotify", "有新版本時通知我", true};);
+
+// 查更新（docs/linux-port-plan.md「查更新」，照官方 install-and-update.md §3）。
+// 存檔：上次檢查與結果。設定程式經 fcitx://config/addon/shanjie/update 讀（UpdateState）。
+FCITX_CONFIGURATION(
+    UpdateStore,
+    fcitx::Option<std::string> by{this, "By", "記下結果時的版本", ""};
+    fcitx::Option<std::string> lastCheck{this, "LastCheck", "上次開始檢查（Unix 秒）", ""};
+    fcitx::Option<std::string> result{this, "Result", "UpToDate、Available 或 Failed", ""};
+    fcitx::Option<std::string> available{this, "Available", "較新的版本", ""};);
+
+FCITX_CONFIGURATION(
+    UpdateState,
+    fcitx::Option<std::string> version{this, "Version", "目前版本", ""};
+    fcitx::Option<bool> checks{this, "Checks", "這份建置會檢查更新（自己編的開發版不會）", false};
+    fcitx::Option<std::string> lastCheck{this, "LastCheck", "上次開始檢查（Unix 秒）", ""};
+    fcitx::Option<std::string> result{this, "Result", "UpToDate、Available 或 Failed", ""};
+    fcitx::Option<std::string> available{this, "Available", "較新的版本", ""};
+    fcitx::Option<bool> checking{this, "Checking", "檢查中", false};
+    fcitx::Option<bool> checkNow{this, "CheckNow", "立即檢查", false};);
 
 // 選字記憶的狀態與清除（設定程式經 Controller1 讀寫 fcitx://config/addon/shanjie/learning）。
 // 用 sub-config 而不是自己的 DBus 物件：外掛是 OnDemand，這條路會順便把外掛載入（fcitx5 dbusmodule.cpp:344、410-417）。
@@ -636,6 +663,140 @@ CharKind passedKind(const Translated &t) {
 
 // ---- 外掛 ----
 
+constexpr const char *kUpdateFile = "conf/shanjie-update.conf";
+constexpr const char *kLatestApi = "https://api.github.com/repos/YSzEthan/Bopomola-ys/releases/latest";
+constexpr const char *kReleasePage = "https://github.com/YSzEthan/Bopomola-ys/releases/latest";
+
+int64_t wallNow() {
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// 背景每小時看一次要不要查（一天最多一次），查到新版本時發一則通知。不下載、不安裝：Linux 上由使用者用 apt 或 flatpak 裝。
+// 網路在背景執行緒；結果經 dispatcher 交回主執行緒，所以要在 dispatcher detach 之前解構（~ShanjieEngineAddon）。
+class Updater {
+public:
+    Updater(fcitx::Instance *instance, fcitx::EventDispatcher &dispatcher, const ShanjieConfig &config)
+        : instance_(instance), dispatcher_(dispatcher), config_(config) {
+        fcitx::readAsIni(store_, kUpdateFile);
+        if (*store_.by != SHANJIE_VERSION) {  // 別的版本記下的結果不代表這個版本；上次檢查的時間留著
+            store_.result.setValue("");
+            store_.available.setValue("");
+        }
+        uint64_t first = 60 * kSecond;
+        if (const char *test = std::getenv("SHANJIE_UPDATE_TEST_URL"); test && *test) {
+            if (shanjie_update::isLocalTestUrl(test)) {
+                url_ = test;
+                first = interval_ = kSecond;
+            } else {
+                SJ_ERROR() << "SHANJIE_UPDATE_TEST_URL ignored: only http://127.0.0.1 is accepted";
+            }
+        } else if (kReleaseBuild) {
+            url_ = kLatestApi;
+        }
+        if (url_.empty()) return;
+        // 載入後 60 秒第一次（避開引擎載入），之後每小時；一天一次的限制在 shouldCheck。
+        timer_ = instance_->eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + first, kSecond,
+            [this](fcitx::EventSourceTime *source, uint64_t) {
+                tick();
+                source->setNextInterval(interval_);
+                source->setOneShot();
+                return true;
+            });
+    }
+
+    ~Updater() {
+        timer_.reset();
+        stop_ = true;
+        if (worker_.joinable()) worker_.join();
+    }
+
+    void fill(UpdateState &state) const {
+        state.version.setValue(SHANJIE_VERSION);
+        state.checks.setValue(!url_.empty());
+        state.lastCheck.setValue(*store_.lastCheck);
+        state.result.setValue(*store_.result);
+        state.available.setValue(*store_.available);
+        state.checking.setValue(checking_);
+        state.checkNow.setValue(false);
+    }
+
+    // 「立即檢查」：不受自動檢查開關影響；檢查中忽略。
+    void checkNow() {
+        if (!url_.empty() && !checking_) start(false);
+    }
+
+private:
+    static constexpr uint64_t kSecond = 1000 * 1000;
+#ifdef SHANJIE_RELEASE_BUILD
+    static constexpr bool kReleaseBuild = true;
+#else
+    static constexpr bool kReleaseBuild = false;
+#endif
+
+    // auto 回傳型別：要在用到它的成員函式之前定義（xcbmodule.h:80 的寫法）。
+    FCITX_ADDON_DEPENDENCY_LOADER(notifications, instance_->addonManager());
+
+    void tick() {
+        std::optional<int64_t> last;
+        int64_t value = 0;
+        auto &text = *store_.lastCheck;
+        if (std::from_chars(text.data(), text.data() + text.size(), value).ec == std::errc() && value >= 0) last = value;
+        if (!checking_ && shanjie_update::shouldCheck(*config_.updateAutoCheck, last, wallNow())) start(true);
+    }
+
+    void start(bool background) {
+        checking_ = true;
+        store_.lastCheck.setValue(std::to_string(wallNow()));  // 開始就算，不論結果都算入每日限制
+        fcitx::safeSaveAsIni(store_, kUpdateFile);
+        worker_ = std::thread([this, url = url_, background] {
+            auto version = shanjie_update::fetchLatest(url, stop_);
+            if (stop_) return;
+            dispatcher_.schedule([this, version = std::move(version), background] { finish(version, background); });
+        });
+    }
+
+    // 工作已經交回結果，join 不會等。
+    void finish(const std::optional<std::string> &version, bool background) {
+        checking_ = false;
+        worker_.join();
+        if (!version) {
+            store_.result.setValue("Failed");  // 失敗不清掉已知的新版本
+        } else if (shanjie_update::newer(*version, SHANJIE_VERSION)) {
+            store_.result.setValue("Available");
+            store_.available.setValue(*version);
+        } else {
+            store_.result.setValue("UpToDate");
+            store_.available.setValue("");
+        }
+        store_.by.setValue(SHANJIE_VERSION);
+        fcitx::safeSaveAsIni(store_, kUpdateFile);
+        SJ_INFO() << "update check finished: " << *store_.result;  // 只記固定字串，不記版本與網址
+        if (*store_.result != "Available" || !background || !*config_.updateAutoCheck || !*config_.updateNotify) return;
+        auto *notifications = this->notifications();
+        if (!notifications) return;
+        // 不留通知 id 來取代或收回：notifications 模組在通知服務重啟後會重發 id，留著的可能指到別人的通知
+        // （fcitx5 5.1.7 notifications.cpp:68-73、:171）。一天最多查一次，所以每天最多一則。
+        // 回呼不捕捉任何東西：它存在 notifications 模組裡。
+        notifications->call<fcitx::INotifications::sendNotification>(
+            "善解輸入法", 0, "fcitx", "善解輸入法有新版本 " + *store_.available,
+            "到 GitHub 的 Releases 下載：deb 用 apt 安裝，flatpak 用 flatpak install 安裝。",
+            std::vector<std::string>{"default", "開啟下載頁"}, -1,
+            [](const std::string &) { fcitx::startProcess({"xdg-open", kReleasePage}); }, nullptr);
+    }
+
+    fcitx::Instance *instance_;
+    fcitx::EventDispatcher &dispatcher_;
+    const ShanjieConfig &config_;
+    UpdateStore store_;
+    std::string url_;
+    uint64_t interval_ = 3600 * kSecond;
+    std::unique_ptr<fcitx::EventSourceTime> timer_;
+    std::thread worker_;
+    std::atomic<bool> stop_{false};
+    bool checking_ = false;
+};
+
 class ShanjieEngineAddon;
 
 class ShanjieCandidateWord final : public fcitx::CandidateWord {
@@ -679,9 +840,11 @@ public:
                 if (e.inputContext() == owner_.get()) surroundingFresh_ = true;
             });
         startBuild(nullptr);
+        updater_ = std::make_unique<Updater>(instance_, dispatcher_, config_);
     }
 
     ~ShanjieEngineAddon() override {
+        updater_.reset();
         rowDwell_.reset();
         surroundingWatch_.reset();
         if (builder_.joinable()) builder_.join();
@@ -705,6 +868,10 @@ public:
     }
 
     const fcitx::Configuration *getSubConfig(const std::string &path) const override {
+        if (path == "update") {
+            updater_->fill(updateState_);
+            return &updateState_;
+        }
         if (path != "learning") return nullptr;
         uint32_t flags = 0;
         if (engine_ && shanjie_engine_learning_status(engine_, &flags) != 0) flags = 0;
@@ -716,6 +883,12 @@ public:
     }
 
     void setSubConfig(const std::string &path, const fcitx::RawConfig &raw) override {
+        if (path == "update") {
+            UpdateState request;
+            request.load(raw, true);
+            if (*request.checkNow) updater_->checkNow();
+            return;
+        }
         if (path != "learning") return;
         LearningState request;
         request.load(raw, true);
@@ -1271,6 +1444,8 @@ private:
     int32_t lastClearRc_ = -1;
     bool clearQueued_ = false;
     mutable LearningState learningState_;
+    mutable UpdateState updateState_;
+    std::unique_ptr<Updater> updater_;
 };
 
 void ShanjieCandidateWord::select(fcitx::InputContext *ic) const { addon_->pick(ic, index_); }

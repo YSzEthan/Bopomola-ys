@@ -304,6 +304,28 @@ Linux 做不到，2026-12-07 在 KDE Wayland（SteamOS）上用 `Controller1.Deb
 - 測試用的環境變數 `SHANJIE_TEST_PRED_DELAY_MS` 會讓背景工作變慢，只給第 18 項測試用。
 - 已知：送出後下一個字開始組字時呼叫 `set_left_context`，核心會在主執行緒上把欠著的聯想列算完（`shanjie.h` set_pred_async 的說明列了這個呼叫）。結果是對的，只是打很快時，這一次聯想列不是在背景算。
 
+### 1.13 查更新
+
+照官方 `docs/spec/install-and-update.md` §3 的「查更新、發通知、按了才更新」，但 Linux 版只做到通知：安裝由使用者自己用 apt 或 flatpak 做。程式：`linux/addon/src/update.cpp`（網路與純函式）、`shanjie.cpp` 的 `Updater`（計時、存檔、通知）。
+
+- 讀什麼：`https://api.github.com/repos/YSzEthan/Bopomola-ys/releases/latest`，只看 `tag_name`。GitHub 自己排除草稿與預先發布；CI 只從 `linux-v*` tag 建 Release。tag 不是 `linux-vX.Y.Z` 算檢查失敗。
+  - 跟官方不同：官方讀有 EdDSA 簽章的清單，因為它會下載並安裝。這裡不下載、不安裝，讀到的只是一個版本號，所以不驗簽章。
+- 只有發版的建置會查：CMake 選項 `SHANJIE_RELEASE_BUILD`，`build-deb.sh` 與 flatpak manifest 打開。自己從原始碼編的不連網，設定程式顯示「開發版」（官方 §3.1 的 local 組建也不查）。
+- 時機與規則（官方 §3.2）：
+  - 外掛載入後 60 秒第一次，之後每小時看一次要不要查。外掛是 OnDemand：沒切到善解、也沒開設定程式（讀設定會載入外掛）時不會載入，也就不會連網。
+  - 「自動檢查更新」關著不查；沒查過、距上次滿 24 小時、上次檢查在未來（時鐘被往回調），才查。開始檢查就記時間，不論結果都算入每日限制。
+  - 「立即檢查」（設定程式的按鈕，sub-config `fcitx://config/addon/shanjie/update` 寫 `CheckNow`）不受開關影響；檢查中忽略。
+- 網路在背景執行緒，用 libcurl：連線逾時 5 秒、整體 10 秒、`CURLOPT_NOSIGNAL`；卸載時由 progress callback 中止，最多等約 1 秒。結果經 dispatcher 交回主執行緒，所以 `Updater` 在 `dispatcher_.detach()` 之前解構。不呼叫 `curl_global_cleanup`（同一個程序裡可能有別人用 curl）。
+- 結果（官方 §3.3）：已是最新、有新版本 X、檢查失敗。失敗不清掉已知的新版本；已是最新時清掉。存在 Fcitx5 的 `conf/shanjie-update.conf`；記下結果的版本不是目前版本時，丟掉結果、留著上次檢查的時間。
+- 通知（官方 §3.8）：只有背景檢查查到新版本、兩個開關都開時，經 Fcitx5 的 notifications 模組發一則（登記檔的 OptionalDependencies）。
+  - 按通知（`default` 動作，標「開啟下載頁」）用 `xdg-open` 開 Release 頁；回呼不捕捉任何東西（回呼存在 notifications 模組裡）。
+  - 一天最多查一次，所以同一版每天最多一則。
+  - 跟官方不同：不取代、不收回前一則。notifications 模組在通知服務重啟後會重發 id，留著的 id 可能指到別的外掛的通知（fcitx5 5.1.7 `notifications.cpp:68-73`、`:171`）。
+  - 「立即檢查」查到新版本不發（使用者正看著設定程式）。
+- 隱私：User-Agent 只寫 `fcitx5-shanjie`，不帶輸入內容或帳號；GitHub 看得到 IP。log 只記固定字串，不記版本、網址或錯誤內容。
+- 測試用的 `SHANJIE_UPDATE_TEST_URL` 只收 `http://127.0.0.1:` 或 `http://127.0.0.1/` 開頭的網址，設了之後開發版也查，第一次與之後的間隔都改成 1 秒。跟官方不同：官方在設了 `CI` 時拒絕測試清單；這裡 CI 要跑第 22 項，所以改成只收本機網址。
+- 其他測試一律把「自動檢查更新」關掉（`dbus_test.py` 先寫 `conf/shanjie.conf`），發版的外掛在 CI 上也不會連 GitHub。
+
 ## 2. 從 fcitx5-vanguard 重用的部分
 
 | 來源 | 處理方式 |
@@ -375,6 +397,12 @@ DBus 測試項目：
     - 前文最後一個字是漢字時，英文前面加空格。
     - 密碼欄不加，關著時不加。
 21. 上游 2026-12 加的全形鍵（同步上游 `3dc3cfd` 時加）：組字中按反引號再按 `1` 是「１」，`Ctrl+Shift+1` 是「！」。確認外掛把這兩種鍵交給核心。
+22. 查更新（§1.13）：本機的假 Release 伺服器與私有 DBus 上的假通知服務，不連 GitHub。
+    - 有新版本時發一則通知，同一天不再背景檢查、不再發。
+    - 已是最新時清掉已知版本；tag 不對與伺服器錯誤是檢查失敗，失敗保留已知版本。
+    - 「立即檢查」不受開關影響，查到新版本不發通知；「通知我」關著時只記結果。
+    - 請求卡住時結束 Fcitx5，約 1 秒內結束；ASan／TSan 沒有報告。
+    - 不是本機的測試網址不接受。
 
 ### 第 5 步：量記憶體
 
@@ -449,3 +477,4 @@ DBus 測試項目：
 3. 背景載入要花多久（4.3 量）。
 4. Linux 聊天程式的 `program()` 名稱（4.5 驗）。
 5. 核心回傳非 0 碼時的處理路徑：核心沒有可以穩定觸發錯誤的輸入，所以最小可用版**不做錯誤注入測試**，只靠程式碼審查。
+6. 查更新（§1.13）：flatpak 沙盒裡按通知的「開啟下載頁」能不能開瀏覽器；KDE SDK 有沒有 curl 開發檔，由 CI 的 flatpak 建置確認。

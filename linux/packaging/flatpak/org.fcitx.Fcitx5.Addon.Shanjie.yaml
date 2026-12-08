@@ -24,6 +24,7 @@ modules:
     subdir: addon
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      - -DSHANJIE_RELEASE_BUILD=ON
       - -DCMAKE_INSTALL_LIBDIR=lib
       # flatpak-builder 的建置目錄固定在 /run/build/<模組名稱>。
       - -DSHANJIE_STAGE=/run/build/fcitx5-shanjie/stage

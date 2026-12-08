@@ -70,7 +70,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake extra-cmake-modules g++ dpkg-dev \
-            fcitx5 fcitx5-modules-dev libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev \
+            fcitx5 fcitx5-modules-dev libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev libcurl4-openssl-dev \
             dbus dbus-daemon python3-dbus python3-gi gir1.2-gtk-4.0 libgtk-4-bin
 
       # 與上游 ci.yml 同一個 action 與工具鏈版本。
@@ -92,11 +92,11 @@ jobs:
         run: linux/tests/run.sh
 
       # 卸載與設定的測試另外用 ASan、TSan 各跑一次（docs/linux-port-plan.md 第 4 步第 14 項）。
-      - name: DBus tests under ASan (14, 16)
-        run: SHANJIE_SANITIZE=address linux/tests/run.sh 14 16
+      - name: DBus tests under ASan (14, 16, 22)
+        run: SHANJIE_SANITIZE=address linux/tests/run.sh 14 16 22
 
-      - name: DBus tests under TSan (14, 16)
-        run: SHANJIE_SANITIZE=thread linux/tests/run.sh 14 16
+      - name: DBus tests under TSan (14, 16, 22)
+        run: SHANJIE_SANITIZE=thread linux/tests/run.sh 14 16 22
 
       # ---- 以下只在要打包時執行 ----
       - name: Build the deb
@@ -107,7 +107,7 @@ jobs:
         if: steps.changes.outputs.package == 'true'
         run: |
           sudo apt-get install -y ./linux/build/dist/fcitx5-shanjie_*.deb
-          SHANJIE_INSTALLED=1 linux/tests/run.sh 1 2 9 17 19
+          SHANJIE_INSTALLED=1 linux/tests/run.sh 1 2 9 17 19 22
 
       - name: Prepare flatpak (Fcitx5 and its KDE SDK)
         if: steps.changes.outputs.package == 'true'
@@ -141,7 +141,7 @@ jobs:
             set -e
             ls -l /app/addons/Shanjie/lib/fcitx5/shanjie.so /app/addons/Shanjie/share/fcitx5-shanjie/
             ! ldd /app/addons/Shanjie/lib/fcitx5/shanjie.so | grep "not found"'
-          SHANJIE_FLATPAK_EXTENSION=1 linux/tests/run-flatpak.sh 1 2 9 17 19
+          SHANJIE_FLATPAK_EXTENSION=1 linux/tests/run-flatpak.sh 1 2 9 17 19 22
 
       # 失敗時把 fcitx5 的 log 印出來（不上傳成 artifact：log 只有幾 KB，印在這裡就夠）。
       - name: Show the fcitx5 logs on failure

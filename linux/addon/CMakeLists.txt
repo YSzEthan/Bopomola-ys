@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(Fcitx5Core 5.1 REQUIRED)
+find_package(Fcitx5Module REQUIRED COMPONENTS Notifications)
+find_package(CURL 7.85 REQUIRED)  # CURLOPT_PROTOCOLS_STR
 include(GNUInstallDirs)
 
 # 核心不在這裡編：先跑 linux/scripts/stage.sh，產生 lib/libcore.a、include/shanjie.h、share/fcitx5-shanjie/。
@@ -24,9 +26,16 @@ set_target_properties(shanjie_core PROPERTIES
   INTERFACE_INCLUDE_DIRECTORIES "${SHANJIE_STAGE}/include")
 
 find_package(Threads REQUIRED)
-add_library(shanjie MODULE src/shanjie.cpp)
-target_link_libraries(shanjie PRIVATE Fcitx5::Core shanjie_core Threads::Threads ${CMAKE_DL_LIBS} m)
-target_compile_definitions(shanjie PRIVATE SHANJIE_DEFAULT_DATADIR="${SHANJIE_DEFAULT_DATADIR}")
+add_library(shanjie MODULE src/shanjie.cpp src/update.cpp)
+target_link_libraries(shanjie PRIVATE Fcitx5::Core Fcitx5::Module::Notifications CURL::libcurl shanjie_core Threads::Threads
+                      ${CMAKE_DL_LIBS} m)
+target_compile_definitions(shanjie PRIVATE SHANJIE_DEFAULT_DATADIR="${SHANJIE_DEFAULT_DATADIR}"
+                           SHANJIE_VERSION="${PROJECT_VERSION}")
+# 查更新只在發版的建置打開（deb 與 flatpak 的打包腳本）；自己從原始碼編的是開發版，不連網（官方 install-and-update.md §3.1）。
+option(SHANJIE_RELEASE_BUILD "發版建置：每天到 GitHub 檢查有沒有新版本" OFF)
+if(SHANJIE_RELEASE_BUILD)
+  target_compile_definitions(shanjie PRIVATE SHANJIE_RELEASE_BUILD)
+endif()
 target_compile_options(shanjie PRIVATE -Wall -Wextra)
 # 只匯出 fcitx5 要找的進入點；核心的 Rust 符號不外露。
 target_link_options(shanjie PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:--as-needed")
